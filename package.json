@@ -1,0 +1,15 @@
+{
+  "name": "threatledger",
+  "private": true,
+  "description": "Decentralised cyber threat intelligence sharing network",
+  "scripts": {
+    "setup": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "db": "docker compose up -d mongo",
+    "dev": "npm run db && concurrently -k -n node1,node2,node3,web -c blue,magenta,green,cyan \"npm --prefix backend run node:1\" \"npm --prefix backend run node:2\" \"npm --prefix backend run node:3\" \"npm --prefix frontend run dev\"",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

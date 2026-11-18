@@ -1,0 +1,56 @@
+# Full 3-organisation ThreatLedger network.
+#   docker compose up --build        → UI on http://localhost:5173
+services:
+  mongo:
+    image: mongo:8.0
+    ports:
+      - "127.0.0.1:27027:27017"
+    volumes:
+      - mongo-data:/data/db
+
+  node1: &node
+    build: ./backend
+    depends_on: [mongo]
+    environment: &env
+      PORT: 5001
+      NODE_NAME: Northwind Bank SOC
+      NODE_URL: http://node1:5001
+      MONGODB_URI: mongodb://mongo:27017/threatledger_node1
+      PEERS: http://node2:5002,http://node3:5003
+    ports: ["5001:5001"]
+    volumes: [node1-keys:/app/data]
+
+  node2:
+    <<: *node
+    environment:
+      <<: *env
+      PORT: 5002
+      NODE_NAME: Contoso CERT
+      NODE_URL: http://node2:5002
+      MONGODB_URI: mongodb://mongo:27017/threatledger_node2
+      PEERS: http://node1:5001,http://node3:5003
+    ports: ["5002:5002"]
+    volumes: [node2-keys:/app/data]
+
+  node3:
+    <<: *node
+    environment:
+      <<: *env
+      PORT: 5003
+      NODE_NAME: Fabrikam Health ISAC
+      NODE_URL: http://node3:5003
+      MONGODB_URI: mongodb://mongo:27017/threatledger_node3
+      PEERS: http://node1:5001,http://node2:5002
+    ports: ["5003:5003"]
+    volumes: [node3-keys:/app/data]
+
+  web:
+    build: ./frontend
+    depends_on: [node1, node2, node3]
+    ports: ["5173:80"]
+
+volumes:
+  mongo-data:
+  node1-keys:
+  node2-keys:
+  node3-keys:

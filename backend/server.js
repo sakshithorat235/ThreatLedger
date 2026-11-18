@@ -1,390 +1,111 @@
 // ==========================================
-// THREATLEDGER - BACKEND SERVER
+// THREATLEDGER NODE
+// One organisation's node in the decentralised threat-intelligence network.
 // ==========================================
 
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-require('dotenv').config();
 
-const User = require('./models/user');
+const config = require('./config');
+const events = require('./services/events');
+const { loadIdentity } = require('./services/identity');
+const { Ledger } = require('./services/ledger');
+const { Network } = require('./services/network');
+const { createAuth } = require('./middleware/auth');
 
-const app = express();
-const PORT = process.env.PORT || 5000;
+function createApp({ ledger, network, identity, auth, startedAt }) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',') }));
+  app.use(express.json({ limit: '2mb' }));
 
-// ==========================================
-// MIDDLEWARE
-// ==========================================
-
-app.use(cors());
-app.use(express.json());
-// ==========================================
-// JWT AUTHENTICATION MIDDLEWARE
-// ==========================================
-
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({
-      success: false,
-      message: 'Access denied. Please login first.',
+  app.get('/api/health', (req, res) => {
+    res.json({
+      success: true,
+      node: identity.name,
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      height: ledger.height,
     });
-  }
-
-  const token = authHeader.split(' ')[1];
-
-  if (!process.env.JWT_SECRET) {
-    return res.status(500).json({
-      success: false,
-      message: 'Authentication configuration error.',
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    req.user = decoded;
-    next();
-  } catch (error) {
-    return res.status(401).json({
-      success: false,
-      message: 'Invalid or expired token. Please login again.',
-    });
-  }
-}
-// ==========================================
-// THREAT MODEL
-// ==========================================
-
-const threatSchema = new mongoose.Schema(
-  {
-    type: {
-      type: String,
-      required: true,
-      trim: true,
-    },
-
-    indicator: {
-      type: String,
-      required: true,
-      trim: true,
-    },
-
-    severity: {
-      type: String,
-      enum: ['Low', 'Medium', 'High', 'Critical'],
-      default: 'Medium',
-    },
-
-    description: {
-      type: String,
-      default: '',
-    },
-
-    status: {
-      type: String,
-      default: 'Pending',
-    },
-  },
-  {
-    timestamps: true,
-  }
-);
-
-const Threat =
-  mongoose.models.Threat ||
-  mongoose.model('Threat', threatSchema);
-
-// ==========================================
-// HEALTH API
-// ==========================================
-
-app.get('/api/health', (req, res) => {
-  res.json({
-    success: true,
-    message: 'ThreatLedger API is healthy!',
-    database:
-      mongoose.connection.readyState === 1
-        ? 'Connected'
-        : 'Disconnected',
   });
-});
 
-// ==========================================
-// USER REGISTRATION
-// ==========================================
+  const deps = { ledger, network, identity, auth, startedAt };
+  app.use('/api/auth', require('./routes/auth')(deps));
+  app.use('/api/indicators', require('./routes/indicators')(deps));
+  app.use('/api/ledger', require('./routes/ledger')(deps));
+  app.use('/api/p2p', require('./routes/p2p')(deps));
+  app.use('/api', require('./routes/network')(deps));
 
-app.post('/api/register', async (req, res) => {
-  try {
-    const { name, email, password } = req.body;
+  // Live updates for the dashboard (Server-Sent Events).
+  app.get('/api/events', auth.requireAuth, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.flushHeaders();
+    const send = (event) => (data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const handlers = Object.fromEntries(['block', 'chain', 'peer', 'mempool'].map((e) => [e, send(e)]));
+    for (const [e, h] of Object.entries(handlers)) events.on(e, h);
+    send('hello')({ height: ledger.height, node: identity.name });
+    const ping = setInterval(() => res.write(': ping\n\n'), 20000);
+    req.on('close', () => {
+      clearInterval(ping);
+      for (const [e, h] of Object.entries(handlers)) events.off(e, h);
+    });
+  });
 
-    if (
-      typeof name !== 'string' ||
-      typeof email !== 'string' ||
-      typeof password !== 'string' ||
-      !name.trim() ||
-      !email.trim() ||
-      password.length < 8
-    ) {
-      return res.status(400).json({
-        success: false,
-        message:
-          'Name, email and password of at least 8 characters are required.',
-      });
+  app.use('/api', (req, res) => res.status(404).json({ success: false, message: 'Not found.' }));
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err.type === 'entity.parse.failed') {
+      return res.status(400).json({ success: false, message: 'Request body is not valid JSON.' });
     }
-
-    const normalizedEmail = email.trim().toLowerCase();
-
-    const existingUser = await User.findOne({
-      email: normalizedEmail,
-    });
-
-    if (existingUser) {
-      return res.status(409).json({
-        success: false,
-        message: 'An account with this email already exists.',
-      });
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ success: false, message: 'Request body is too large.' });
     }
+    console.error('[api] unhandled error:', err);
+    return res.status(500).json({ success: false, message: 'Something went wrong on this node.' });
+  });
 
-    const hashedPassword = await bcrypt.hash(password, 12);
-
-    const user = await User.create({
-      name: name.trim(),
-      email: normalizedEmail,
-      password: hashedPassword,
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Registration successful!',
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-    });
-  } catch (error) {
-    console.error('Registration error:', error.message);
-
-    if (error.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message: 'An account with this email already exists.',
-      });
-    }
-
-    return res.status(500).json({
-      success: false,
-      message: 'Registration failed. Please try again.',
-    });
-  }
-});
-
-// ==========================================
-// USER LOGIN
-// ==========================================
-
-app.post('/api/login', async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    if (
-      typeof email !== 'string' ||
-      typeof password !== 'string' ||
-      !email.trim() ||
-      !password
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email and password are required.',
-      });
-    }
-
-    const user = await User.findOne({
-      email: email.trim().toLowerCase(),
-    });
-
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password.',
-      });
-    }
-
-    const passwordMatches = await bcrypt.compare(
-      password,
-      user.password
-    );
-
-    if (!passwordMatches) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password.',
-      });
-    }
-
-    if (!process.env.JWT_SECRET) {
-      console.error('JWT_SECRET is missing from .env');
-
-      return res.status(500).json({
-        success: false,
-        message: 'Authentication configuration error.',
-      });
-    }
-
-    const token = jwt.sign(
-      {
-        id: user._id.toString(),
-        role: user.role,
-      },
-      process.env.JWT_SECRET,
-      {
-        expiresIn: '1h',
-      }
-    );
-
-    return res.json({
-      success: true,
-      message: 'Login successful!',
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-    });
-  } catch (error) {
-    console.error('Login error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      message: 'Login failed. Please try again.',
-    });
-  }
-});
-
-// ==========================================
-// GET ALL THREATS
-// ==========================================
-
-app.get('/api/threats', authenticateToken, async (req, res) => {
-  try {
-    const threats = await Threat.find().sort({
-      createdAt: -1,
-    });
-
-    return res.json({
-      success: true,
-      count: threats.length,
-      data: threats,
-    });
-  } catch (error) {
-    console.error('Fetch threats error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      message: 'Could not fetch threats.',
-    });
-  }
-});
-
-// ==========================================
-// ADD NEW THREAT
-// ==========================================
-
-app.post('/api/threats', authenticateToken, async (req, res) => {
-  try {
-    const {
-      type,
-      indicator,
-      severity,
-      description,
-    } = req.body;
-
-    if (
-      typeof type !== 'string' ||
-      !type.trim() ||
-      typeof indicator !== 'string' ||
-      !indicator.trim()
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'Threat type and indicator are required.',
-      });
-    }
-
-    const allowedSeverities = [
-      'Low',
-      'Medium',
-      'High',
-      'Critical',
-    ];
-
-    const finalSeverity =
-      severity === undefined ? 'Medium' : severity;
-
-    if (!allowedSeverities.includes(finalSeverity)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid threat severity.',
-      });
-    }
-
-    const threat = await Threat.create({
-      type: type.trim(),
-      indicator: indicator.trim(),
-      severity: finalSeverity,
-      description:
-        typeof description === 'string'
-          ? description
-          : '',
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Threat saved successfully!',
-      data: threat,
-    });
-  } catch (error) {
-    console.error('Save threat error:', error.message);
-
-    return res.status(500).json({
-      success: false,
-      message: 'Could not save threat.',
-    });
-  }
-});
-
-// ==========================================
-// CONNECT TO MONGODB AND START SERVER
-// ==========================================
-
-async function startServer() {
-  try {
-    if (!process.env.MONGODB_URI) {
-      throw new Error(
-        'MONGODB_URI is missing from the .env file.'
-      );
-    }
-
-    await mongoose.connect(process.env.MONGODB_URI);
-
-    console.log('MongoDB connected successfully!');
-
-    app.listen(PORT, () => {
-      console.log(
-        `ThreatLedger backend running on http://localhost:${PORT}`
-      );
-    });
-  } catch (error) {
-    console.error('Startup failed:', error.message);
-    process.exit(1);
-  }
+  return app;
 }
 
-startServer();
+async function main() {
+  const startedAt = Date.now();
+  const identity = loadIdentity(config);
+  const auth = createAuth(config.jwtSecret || identity.derivedSecret);
+
+  await mongoose.connect(config.mongoUri);
+  console.log(`[db] connected to ${config.mongoUri.replace(/\/\/[^@]*@/, '//***@')}`);
+
+  const ledger = new Ledger({ identity, blockIntervalMs: config.blockIntervalMs });
+  await ledger.init();
+  const network = new Network({ config, identity, ledger });
+  ledger.attachNetwork(network);
+
+  const app = createApp({ ledger, network, identity, auth, startedAt });
+  const server = app.listen(config.port, () => {
+    console.log(`[node] ${identity.name} (${identity.nodeId}) listening on ${config.nodeUrl}`);
+  });
+
+  ledger.start();
+  network.start().catch((err) => console.error('[network] start failed:', err.message));
+
+  const shutdown = async () => {
+    ledger.stop();
+    network.stop();
+    await ledger.seal().catch(() => {});
+    server.close();
+    await mongoose.disconnect();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[node] startup failed:', err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { createApp };

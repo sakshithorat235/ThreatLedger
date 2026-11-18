@@ -1,14 +1,20 @@
 {
-  "name": "backend",
+  "name": "threatledger-node",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "ThreatLedger node: decentralised cyber threat intelligence sharing",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js",
+    "dev": "nodemon --ignore data/ server.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "node:1": "PORT=5001 NODE_NAME=\"Northwind Bank SOC\" PEERS=http://localhost:5002,http://localhost:5003 node server.js",
+    "node:2": "PORT=5002 NODE_NAME=\"Contoso CERT\" PEERS=http://localhost:5001,http://localhost:5003 node server.js",
+    "node:3": "PORT=5003 NODE_NAME=\"Fabrikam Health ISAC\" PEERS=http://localhost:5001,http://localhost:5002 node server.js",
+    "seed": "node scripts/seed.js"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "bcryptjs": "^3.0.3",
