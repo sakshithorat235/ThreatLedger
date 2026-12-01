@@ -131,13 +131,14 @@ export default function Network({ user }: { user: User }) {
         </Card>
       </div>
 
-      <Card title="Organisations" subtitle="Reputation is earned when other organisations confirm what you share, and lost when they dispute it." className="table-card">
+      <Card title="Organisations" subtitle="Reputation is earned when other organisations confirm what you share, and lost when they dispute it. It sets how much your votes count (×0.2 to ×1.5)." className="table-card">
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
                 <th>Organisation</th>
                 <th>Reputation</th>
+                <th className="num" title="How much this organisation's confirm/dispute votes count (1.0 = new organisation)">Vote weight</th>
                 <th className="num">Reported</th>
                 <th className="num">Verified</th>
                 <th className="num">Confirmations</th>
@@ -162,6 +163,7 @@ export default function Network({ user }: { user: User }) {
                   <td>
                     <ScoreBar score={o.reputation} />
                   </td>
+                  <td className="num mono">×{(o.voteWeight ?? 1).toFixed(1)}</td>
                   <td className="num">{o.submissions}</td>
                   <td className="num">{o.verified}</td>
                   <td className="num text-good">{o.confirmationsReceived}</td>

@@ -182,7 +182,7 @@ export default function Dashboard({ nodeName }: { nodeName: string }) {
         </Card>
       </div>
       <p className="small muted footnote">
-        <StatusBadge status="verified" /> means at least three organisations independently reported or confirmed the indicator.
+        <StatusBadge status="verified" /> means at least three organisations independently reported or confirmed the indicator. Votes are weighted by each organisation's reputation.
       </p>
     </>
   );

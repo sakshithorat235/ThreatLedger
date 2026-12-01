@@ -31,6 +31,7 @@ export interface Vote extends NodeRef {
   author: string;
   verdict: Verdict;
   comment: string;
+  weight?: number;
   txId: string;
   blockIndex: number;
   timestamp: number;
@@ -49,6 +50,8 @@ export interface Indicator {
   status: Status;
   confirmations: number;
   disputes: number;
+  weightedConfirmations?: number;
+  weightedDisputes?: number;
   tags: string[];
   description: string;
   origin: NodeRef;
@@ -153,6 +156,7 @@ export interface Organisation {
   nodeId: string;
   name: string;
   reputation: number;
+  voteWeight?: number;
   submissions: number;
   verified: number;
   confirmationsReceived: number;

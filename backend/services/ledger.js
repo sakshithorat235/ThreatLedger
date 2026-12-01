@@ -13,7 +13,7 @@ const {
   isBetterChain,
   stripBlock,
 } = require('../lib/chain');
-const { applyTransaction, replayChain, indicatorKey } = require('../lib/indicators');
+const { applyTransaction, replayChain, indicatorKey, reweigh } = require('../lib/indicators');
 
 // Serialises every chain mutation so appends, seals and fork switches can
 // never interleave.
@@ -226,6 +226,32 @@ class Ledger {
       const next = applyTransaction(existing, tx, block.index);
       if (next) await Indicator.replaceOne({ key, scope: 'ledger' }, next, { upsert: true });
     }
+    await this.reweighState();
+  }
+
+  // Reputations change as blocks arrive, so vote weights (and therefore
+  // scores and statuses) are refreshed across all shared indicators. The
+  // result depends only on the chain, so it is the same on every node.
+  async reweighState() {
+    const all = await Indicator.find({ scope: 'ledger' }, { _id: 0 }).lean();
+    const { changed } = reweigh(all);
+    if (!changed.length) return;
+    await Indicator.bulkWrite(
+      changed.map((ind) => ({
+        updateOne: {
+          filter: { key: ind.key, scope: 'ledger' },
+          update: {
+            $set: {
+              score: ind.score,
+              status: ind.status,
+              votes: ind.votes,
+              weightedConfirmations: ind.weightedConfirmations,
+              weightedDisputes: ind.weightedDisputes,
+            },
+          },
+        },
+      })),
+    );
   }
 
   async rebuildState(blocks) {

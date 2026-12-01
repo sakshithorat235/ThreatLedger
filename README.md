@@ -38,6 +38,7 @@ No node is special. Any node can go offline and catch up when it returns, and an
 **Threat intelligence**
 - **TLP 2.0** (CLEAR / GREEN / AMBER / RED). **TLP:RED indicators stay on the local node** and are never written to the ledger.
 - **Confirm / dispute voting** feeds the trust score, the status (active, verified, disputed, revoked, expired) and organisation reputation.
+- **Reputation-weighted voting.** Each organisation's confirm/dispute votes count ×0.2 to ×1.5 depending on its reputation, so organisations with a good track record carry more weight and one whose reports keep being disputed cannot override others on its own.
 - **Indicator expiry and score decay.** Every indicator has a lifetime (default by type, or set by the analyst). Its trust score fades as it ages and it reads **expired** once the lifetime passes. A new report or confirmation renews it. Exports carry the expiry date (STIX `valid_until`).
 - **IOC auto-detection and refanging.** Supports IPv4, IPv6, domain, URL, email, MD5, SHA-1, SHA-256 and CVE. `hxxps://evil[.]example` just works.
 - **Bulk import** of up to 500 indicators at once, with shared defaults.
@@ -199,16 +200,18 @@ Computed by `derive()` in `backend/lib/indicators.js` every time an indicator ch
 score = clamp( round( 0.6 × confidence
                     + 20
                     + 14 × (reporters − 1)
-                    + 12 × confirmations
-                    − 18 × disputes ), 0, 100 )
+                    + 12 × Σ weight(confirming org)
+                    − 18 × Σ weight(disputing org) ), 0, 100 )
 
-corroborations = (reporters − 1) + confirmations
+corroborations = (reporters − 1) + Σ weight(confirming org)
 ```
+
+`weight` is the voter's **reputation-based vote weight** (see below). A new organisation has weight 1.0, so with no history the formula is the same as plain vote counts.
 
 | Status | Rule |
 |---|---|
 | `revoked` | The original reporting organisation revoked it |
-| `disputed` | disputes > 0 **and** disputes > corroborations |
+| `disputed` | weighted disputes ≥ 0.5 **and** weighted disputes > corroborations |
 | `verified` | corroborations ≥ 2 (at least three organisations stand behind it) |
 | `active` | otherwise |
 | `expired` | not revoked, and the lifetime has passed (see below) |
@@ -242,8 +245,24 @@ shown score  = round(score × freshness)
 - Freshness and the `expired` status depend on the current time, so they are applied when an indicator is **read** (list, detail, lookup, export, dashboard) and are never stored. Stored state stays identical across nodes.
 - Expired indicators are hidden from lists and exports by default (like revoked ones). Use the **Expired** status filter, or `includeExpired=true` on the API, to see them. Lookup reports them separately from live matches.
 
-**Organisation reputation** (Network page):
+### Organisation reputation and vote weight
+
+**Reputation** (Network page), from the shared indicators an organisation originally reported:
 `clamp(50 + min(submissions, 25) + 3 × confirmationsReceived + 2 × corroborations − 6 × disputesReceived − 4 × revoked, 0, 100)`
+
+**Vote weight:** `clamp(reputation / 50, 0.2, 1.5)`
+
+| Reputation | Weight | Meaning |
+|---|---|---|
+| 75–100 | ×1.5 | Trusted: its reports are regularly confirmed |
+| 50 | ×1.0 | New organisation, no history |
+| 25 | ×0.5 | Its reports are often disputed |
+| ≤ 10 | ×0.2 | Minimum. Cannot mark anything disputed on its own (needs ≥ 0.5) |
+
+- Reputation is calculated from **unweighted** counts (raw confirmations and disputes), so weights never feed back into themselves.
+- It is a pure function of the replicated chain (`computeReputations` and `reweigh` in `backend/lib/indicators.js`). After every block, and after a full replay, each node re-derives scores with the new weights, so every node ends up with identical scores and statuses.
+- The Network page and the scoring use the same function, so the displayed reputation is the one applied to votes.
+- Limitation: a brand-new organisation starts at the neutral weight 1.0. Weighting limits the influence of organisations with a **bad** track record. It does not stop someone from adding many fresh fake nodes. That would need controlled admission of new nodes (validator governance).
 
 ---
 

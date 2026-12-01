@@ -254,19 +254,99 @@ function applyTransaction(existing, tx, blockIndex) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Organisation reputation and vote weights
+// ---------------------------------------------------------------------------
+
+// Reputation is earned: confirmations and corroborations from other
+// organisations raise it; disputes and revocations lower it. It uses only
+// unweighted counts, so it never depends on the weighted scores it feeds.
+function reputationFromCounts(c) {
+  const score =
+    50 +
+    Math.min(c.submissions || 0, 25) +
+    3 * (c.confirmationsReceived || 0) +
+    2 * (c.corroborations || 0) -
+    6 * (c.disputesReceived || 0) -
+    4 * (c.revoked || 0);
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
+// A new organisation (reputation 50) votes with weight 1.0, exactly as
+// before. A trusted one counts for up to 1.5 votes; one whose reports keep
+// being disputed counts for as little as 0.2.
+const NEUTRAL_REPUTATION = 50;
+const MIN_WEIGHT = 0.2;
+const MAX_WEIGHT = 1.5;
+function voteWeight(reputation) {
+  const r = Number.isFinite(reputation) ? reputation : NEUTRAL_REPUTATION;
+  return round2(Math.max(MIN_WEIGHT, Math.min(MAX_WEIGHT, r / NEUTRAL_REPUTATION)));
+}
+
+// Reputation of every organisation, from the shared (ledger) indicators it
+// originally reported. Pure function of replicated state, so every node
+// computes identical numbers.
+function computeReputations(indicators) {
+  const counts = new Map();
+  for (const ind of indicators) {
+    if (!ind || ind.scope !== 'ledger' || !ind.origin) continue;
+    const id = ind.origin.nodeId;
+    const c = counts.get(id) || { submissions: 0, confirmationsReceived: 0, disputesReceived: 0, corroborations: 0, revoked: 0 };
+    c.submissions += 1;
+    c.confirmationsReceived += ind.votes.filter((v) => v.verdict === 'confirm').length;
+    c.disputesReceived += ind.votes.filter((v) => v.verdict === 'dispute').length;
+    c.corroborations += ind.reporters.length - 1;
+    c.revoked += ind.revoked ? 1 : 0;
+    counts.set(id, c);
+  }
+  const reps = new Map();
+  for (const [id, c] of counts) reps.set(id, reputationFromCounts(c));
+  return reps;
+}
+
+// Re-derive every ledger indicator with the current reputations. Run after
+// each block and after a full replay; returns the indicators that changed.
+function reweigh(indicators) {
+  const list = [...indicators];
+  const reps = computeReputations(list);
+  const changed = [];
+  for (const ind of list) {
+    if (!ind || ind.scope !== 'ledger') continue;
+    const before = canonicalWeights(ind);
+    derive(ind, reps);
+    if (canonicalWeights(ind) !== before) changed.push(ind);
+  }
+  return { reputations: reps, changed };
+}
+
+function canonicalWeights(ind) {
+  return JSON.stringify([ind.score, ind.status, ind.weightedConfirmations, ind.weightedDisputes, ind.votes.map((v) => v.weight)]);
+}
+
 // Recompute the network trust score and status from reports and votes.
-function derive(ind) {
-  const confirms = ind.votes.filter((v) => v.verdict === 'confirm').length;
-  const disputes = ind.votes.filter((v) => v.verdict === 'dispute').length;
-  const corroborations = ind.reporters.length - 1 + confirms;
+// Without reputations (e.g. mid-block), every vote has weight 1.
+function derive(ind, reputations = null) {
+  const weightOf = (nodeId) => (reputations ? voteWeight(reputations.get(nodeId) ?? NEUTRAL_REPUTATION) : 1);
+  ind.votes = ind.votes.map((v) => ({ ...v, weight: weightOf(v.nodeId) }));
 
-  const score = Math.round(0.6 * ind.confidence + 20 + 14 * (ind.reporters.length - 1) + 12 * confirms - 18 * disputes);
+  const confirms = ind.votes.filter((v) => v.verdict === 'confirm');
+  const disputes = ind.votes.filter((v) => v.verdict === 'dispute');
+  const wConfirms = round2(confirms.reduce((s, v) => s + v.weight, 0));
+  const wDisputes = round2(disputes.reduce((s, v) => s + v.weight, 0));
+  const corroborations = round2(ind.reporters.length - 1 + wConfirms);
+
+  const score = Math.round(0.6 * ind.confidence + 20 + 14 * (ind.reporters.length - 1) + 12 * wConfirms - 18 * wDisputes);
   ind.score = Math.max(0, Math.min(100, score));
-  ind.confirmations = confirms;
-  ind.disputes = disputes;
+  // Raw counts stay unweighted: reputation is computed from them.
+  ind.confirmations = confirms.length;
+  ind.disputes = disputes.length;
+  ind.weightedConfirmations = wConfirms;
+  ind.weightedDisputes = wDisputes;
 
+  // A dispute needs at least half a vote of weight, so a single
+  // low-reputation organisation cannot mark an indicator disputed alone.
   if (ind.revoked) ind.status = 'revoked';
-  else if (disputes > 0 && disputes > corroborations) ind.status = 'disputed';
+  else if (wDisputes >= 0.5 && wDisputes > corroborations) ind.status = 'disputed';
   else if (corroborations >= 2) ind.status = 'verified';
   else ind.status = 'active';
 
@@ -330,6 +410,7 @@ function replayChain(blocks) {
       if (next) state.set(key, next);
     }
   }
+  reweigh(state.values());
   return state;
 }
 
@@ -455,6 +536,9 @@ function capitalize(s) {
 function clone(o) {
   return structuredClone(o);
 }
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
 
 module.exports = {
   IOC_TYPES,
@@ -476,6 +560,13 @@ module.exports = {
   applyTransaction,
   derive,
   replayChain,
+  reputationFromCounts,
+  voteWeight,
+  computeReputations,
+  reweigh,
+  NEUTRAL_REPUTATION,
+  MIN_WEIGHT,
+  MAX_WEIGHT,
   toStixBundle,
   toCsv,
 };

@@ -17,6 +17,9 @@ const indicatorSchema = new mongoose.Schema(
     status: String,
     confirmations: { type: Number, default: 0 },
     disputes: { type: Number, default: 0 },
+    // Sums of reputation-weighted votes (see voteWeight in lib/indicators.js).
+    weightedConfirmations: { type: Number, default: 0 },
+    weightedDisputes: { type: Number, default: 0 },
     tags: [String],
     description: String,
     origin: mongoose.Schema.Types.Mixed,

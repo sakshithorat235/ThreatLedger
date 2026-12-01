@@ -1,15 +1,11 @@
 const express = require('express');
 const Block = require('../models/block');
 const Indicator = require('../models/indicator');
-const { expiredQuery, notExpiredQuery } = require('../lib/indicators');
+const { expiredQuery, notExpiredQuery, reputationFromCounts, voteWeight } = require('../lib/indicators');
 
-// Reputation is earned: confirmations and corroborations from other
-// organisations raise it; disputes and revocations lower it.
-function reputation(c) {
-  const score =
-    50 + Math.min(c.submissions, 25) + 3 * c.confirmationsReceived + 2 * c.corroborations - 6 * c.disputesReceived - 4 * c.revoked;
-  return Math.max(0, Math.min(100, Math.round(score)));
-}
+// Same formula the ledger uses to weight votes (lib/indicators.js), so the
+// Network page always matches the weights applied to scores.
+const reputation = reputationFromCounts;
 
 async function contributions() {
   const [byOrigin, byValidator, votesCast] = await Promise.all([
@@ -66,7 +62,10 @@ async function contributions() {
   for (const v of votesCast) if (nodes.has(v._id)) nodes.get(v._id).votesCast = v.votes;
 
   return [...nodes.values()]
-    .map(({ _id, ...n }) => ({ ...n, reputation: reputation(n) }))
+    .map(({ _id, ...n }) => {
+      const rep = reputation(n);
+      return { ...n, reputation: rep, voteWeight: voteWeight(rep) };
+    })
     .sort((a, b) => b.reputation - a.reputation || b.submissions - a.submissions);
 }
 

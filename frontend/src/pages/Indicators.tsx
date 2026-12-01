@@ -357,11 +357,17 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
           </div>
           <div>
             <dt>Confirmations</dt>
-            <dd className="text-good">{confirms.length}</dd>
+            <dd className="text-good" title="Weighted by each organisation's reputation">
+              {confirms.length}
+              {weighted(ind.weightedConfirmations, confirms.length)}
+            </dd>
           </div>
           <div>
             <dt>Disputes</dt>
-            <dd className="text-bad">{disputes.length}</dd>
+            <dd className="text-bad" title="Weighted by each organisation's reputation">
+              {disputes.length}
+              {weighted(ind.weightedDisputes, disputes.length)}
+            </dd>
           </div>
           <div>
             <dt>Confidence</dt>
@@ -442,6 +448,11 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
                 </span>
                 <div>
                   <strong>{v.nodeName}</strong> <span className="muted small">{v.verdict === 'confirm' ? 'confirmed' : 'disputed'} · {v.author} · {timeAgo(v.timestamp)}</span>
+                  {v.weight !== undefined && (
+                    <span className={`chip chip-weight ${v.weight > 1 ? 'up' : v.weight < 1 ? 'down' : ''}`} title="Vote weight from this organisation's reputation (1.0 = new organisation)">
+                      weight ×{v.weight.toFixed(1)}
+                    </span>
+                  )}
                   {v.comment && <p className="small quote">{v.comment}</p>}
                 </div>
               </li>
@@ -533,4 +544,10 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
       </p>
     </div>
   );
+}
+
+// Shows the reputation-weighted total next to a raw vote count when they differ.
+function weighted(total: number | undefined, count: number) {
+  if (total === undefined || Math.abs(total - count) < 0.01) return null;
+  return <span className="small muted"> ({total.toFixed(1)} weighted)</span>;
 }

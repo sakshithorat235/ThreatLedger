@@ -630,6 +630,16 @@ input[type='checkbox'] {
   color: var(--text-3);
   border-color: var(--border-strong);
 }
+.chip-weight {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.chip-weight.up {
+  color: var(--good-text);
+}
+.chip-weight.down {
+  color: var(--serious-fg);
+}
 .status-expired {
   color: var(--text-3);
   border-color: var(--border-strong);
