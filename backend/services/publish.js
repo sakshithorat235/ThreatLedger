@@ -5,6 +5,7 @@ const Indicator = require('../models/indicator');
 const Submission = require('../models/submission');
 const events = require('./events');
 const { indicatorKey, applyTransaction } = require('../lib/indicators');
+const { buildSealedPayload } = require('./sealed');
 
 async function savePrivate(data, author, identity) {
   const key = indicatorKey(data.type, data.value);
@@ -22,9 +23,15 @@ async function savePrivate(data, author, identity) {
   return next;
 }
 
-// Returns { scope, key, txId?, indicator? }.
-async function publish(data, author, { ledger, identity }) {
+// Returns { scope, key, txId?, indicator?, sealed? }.
+async function publish(data, author, { ledger, identity, network }) {
   const key = indicatorKey(data.type, data.value);
+  // TLP:AMBER with chosen recipients: encrypted so only they can read it.
+  if (data.tlp === 'AMBER' && Array.isArray(data.recipients) && data.recipients.length) {
+    const payload = buildSealedPayload(data, identity, network);
+    const tx = ledger.submit({ type: 'INDICATOR_SUBMIT_SEALED', payload, author });
+    return { scope: 'ledger', key: payload.ref, txId: tx.id, sealed: true, recipients: payload.recipients };
+  }
   if (data.tlp === 'RED') {
     const indicator = await savePrivate(data, author, identity);
     return { scope: 'private', key, indicator };

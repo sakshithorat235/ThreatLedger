@@ -62,6 +62,12 @@ export interface Indicator {
   lastSeen: number;
   blockIndex: number | null;
   txId: string;
+  // Encrypted TLP:AMBER: `unsealed` is true when this node is a recipient
+  // and the contents were decrypted for this view.
+  sealed?: boolean;
+  unsealed?: boolean;
+  unsealError?: string;
+  recipients?: NodeRef[];
   // Expiry: score fades as the indicator ages; added by the API when read.
   baseScore?: number;
   freshness?: number;

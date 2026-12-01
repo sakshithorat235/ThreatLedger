@@ -4,7 +4,9 @@
 
 const { sha256, canonical, sign, verify, fingerprint } = require('./crypto');
 
-const TX_TYPES = ['INDICATOR_SUBMIT', 'INDICATOR_VOTE', 'INDICATOR_REVOKE'];
+// INDICATOR_SUBMIT_SEALED carries an encrypted TLP:AMBER indicator that only
+// the listed recipient organisations can decrypt (see seal/open in crypto.js).
+const TX_TYPES = ['INDICATOR_SUBMIT', 'INDICATOR_SUBMIT_SEALED', 'INDICATOR_VOTE', 'INDICATOR_REVOKE'];
 const MAX_CLOCK_DRIFT_MS = 5 * 60 * 1000;
 
 // ---------------------------------------------------------------------------

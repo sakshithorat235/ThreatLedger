@@ -26,6 +26,11 @@ const indicatorSchema = new mongoose.Schema(
     reporters: [mongoose.Schema.Types.Mixed],
     votes: [mongoose.Schema.Types.Mixed],
     revoked: { type: mongoose.Schema.Types.Mixed, default: null },
+    // Encrypted TLP:AMBER: the ciphertext and who can decrypt it. Contents
+    // are only decrypted in memory, when a recipient node serves a request.
+    sealed: { type: Boolean, default: false },
+    recipients: [mongoose.Schema.Types.Mixed],
+    sealedPayload: { type: mongoose.Schema.Types.Mixed, default: null },
     firstSeen: Number,
     lastSeen: Number,
     // Expiry (derived from transaction timestamps, identical on every node).

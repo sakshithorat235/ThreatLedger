@@ -9,6 +9,7 @@ import { anchoredHeight, useAnchorOverview } from '../components/anchoring-data'
 
 const TX_LABEL: Record<string, string> = {
   INDICATOR_SUBMIT: 'Submit',
+  INDICATOR_SUBMIT_SEALED: 'Submit (encrypted)',
   INDICATOR_VOTE: 'Vote',
   INDICATOR_REVOKE: 'Revoke',
 };
@@ -146,8 +147,13 @@ export default function Ledger({ param }: { param?: string }) {
 function TxRow({ tx, pending = false }: { tx: Tx; pending?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const p = tx.payload as Record<string, string>;
+  const recipients = (tx.payload as { recipients?: unknown[] }).recipients;
   const summary =
-    tx.type === 'INDICATOR_SUBMIT' ? p.value : tx.type === 'INDICATOR_VOTE' ? `${p.verdict} · ${String(p.key).slice(0, 12)}…` : `revoke · ${String(p.key).slice(0, 12)}…`;
+    tx.type === 'INDICATOR_SUBMIT'
+      ? p.value
+      : tx.type === 'INDICATOR_SUBMIT_SEALED'
+        ? `🔒 encrypted for ${(recipients?.length || 1) - 1} org(s)`
+        : tx.type === 'INDICATOR_VOTE' ? `${p.verdict} · ${String(p.key).slice(0, 12)}…` : `revoke · ${String(p.key).slice(0, 12)}…`;
   return (
     <li className="tx">
       <button type="button" className="tx-head" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded}>

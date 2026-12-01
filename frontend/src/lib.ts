@@ -55,6 +55,7 @@ export function fmt(n: number) {
 }
 
 export const IOC_LABELS: Record<string, string> = {
+  sealed: 'Encrypted',
   ipv4: 'IPv4',
   ipv6: 'IPv6',
   domain: 'Domain',

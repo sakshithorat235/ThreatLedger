@@ -13,7 +13,7 @@ const {
   isBetterChain,
   stripBlock,
 } = require('../lib/chain');
-const { applyTransaction, replayChain, indicatorKey, reweigh } = require('../lib/indicators');
+const { applyTransaction, replayChain, txIndicatorKey, reweigh } = require('../lib/indicators');
 
 // Serialises every chain mutation so appends, seals and fork switches can
 // never interleave.
@@ -28,10 +28,7 @@ class Mutex {
   }
 }
 
-function txKey(tx) {
-  if (tx.type === 'INDICATOR_SUBMIT') return indicatorKey(tx.payload.type, tx.payload.value);
-  return typeof tx.payload?.key === 'string' ? tx.payload.key : null;
-}
+const txKey = txIndicatorKey;
 
 function blockSummary(block) {
   return {

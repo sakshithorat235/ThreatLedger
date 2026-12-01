@@ -29,7 +29,7 @@ function view(sub) {
   };
 }
 
-module.exports = function reviewRoutes({ auth, ledger, identity }) {
+module.exports = function reviewRoutes({ auth, ledger, identity, network }) {
   const router = express.Router();
   router.use(auth.requireAuth, auth.requireRole());
 
@@ -139,12 +139,13 @@ module.exports = function reviewRoutes({ auth, ledger, identity }) {
       // The original analyst is the author; the approving reviewer is recorded
       // alongside so the approval itself is part of the signed record.
       const author = { ...sub.submittedBy, approvedBy: reviewer.name };
-      result = await publish(check.value, author, { ledger, identity });
+      result = await publish(check.value, author, { ledger, identity, network });
     } catch (err) {
       await Submission.updateOne(
         { _id: sub._id },
         { $set: { status: 'pending', payload: sub.payload, reviewedBy: null, reviewNote: '', reviewedAt: null } },
       );
+      if (err.userMessage) return res.status(400).json({ success: false, message: err.userMessage });
       throw err;
     }
     const updated = await Submission.findByIdAndUpdate(
@@ -159,7 +160,9 @@ module.exports = function reviewRoutes({ auth, ledger, identity }) {
       message:
         result.scope === 'private'
           ? 'Approved. Stored privately on this node (TLP:RED).'
-          : 'Approved. Signed and queued for the next block.',
+          : result.sealed
+            ? `Approved. Encrypted for ${result.recipients.length - 1} organisation(s), signed and queued for the next block.`
+            : 'Approved. Signed and queued for the next block.',
       data: view(updated),
     });
   });

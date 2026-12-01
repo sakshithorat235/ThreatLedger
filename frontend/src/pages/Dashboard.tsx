@@ -13,6 +13,7 @@ const SEVERITY_COLORS: Record<string, string> = {
 
 function activityText(a: ActivityItem) {
   if (a.type === 'INDICATOR_SUBMIT') return { icon: 'plus', verb: 'reported', target: a.value || '' };
+  if (a.type === 'INDICATOR_SUBMIT_SEALED') return { icon: 'lock', verb: 'shared an indicator', target: a.value || 'encrypted' };
   if (a.type === 'INDICATOR_VOTE') return { icon: a.verdict === 'confirm' ? 'thumbsUp' : 'thumbsDown', verb: a.verdict === 'confirm' ? 'confirmed' : 'disputed', target: 'an indicator' };
   return { icon: 'ban', verb: 'revoked', target: 'an indicator' };
 }

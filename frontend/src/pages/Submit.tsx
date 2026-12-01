@@ -15,6 +15,46 @@ interface Meta {
   confidence: number;
   tags: string;
   validDays: string;
+  recipients: string[];
+}
+
+interface Recipient {
+  nodeId: string;
+  name: string;
+  online: boolean;
+}
+
+// TLP:AMBER: choose which organisations can decrypt the indicator.
+function RecipientPicker({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+  const { data, loading } = useApi<{ data: Recipient[] }>('/indicators/recipients', { live: false });
+  const orgs = data?.data || [];
+  const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  return (
+    <div className="field">
+      <span>
+        <Icon name="lock" size={14} /> Encrypt for (optional)
+      </span>
+      <span className="small muted">
+        Only the organisations you tick can decrypt it. Every node still stores and verifies the block. Leave all unticked to share with the whole network, as before.
+      </span>
+      {loading ? (
+        <span className="small muted">Loading organisations…</span>
+      ) : orgs.length ? (
+        <div className="recipients">
+          {orgs.map((o) => (
+            <label key={o.nodeId}>
+              <input type="checkbox" checked={selected.includes(o.nodeId)} onChange={() => toggle(o.nodeId)} />
+              <strong>{o.name}</strong>
+              <span className="mono small muted">{o.nodeId}</span>
+              {!o.online && <span className="chip">offline</span>}
+            </label>
+          ))}
+        </div>
+      ) : (
+        <span className="small muted">No peers with an encryption key are known yet. Start the other nodes and wait for them to connect.</span>
+      )}
+    </div>
+  );
 }
 
 function MetaFields({ meta, setMeta }: { meta: Meta; setMeta: (m: Meta) => void }) {
@@ -69,6 +109,8 @@ function MetaFields({ meta, setMeta }: { meta: Meta; setMeta: (m: Meta) => void 
         </div>
       </div>
 
+      {meta.tlp === 'AMBER' && <RecipientPicker selected={meta.recipients} onChange={(recipients) => setMeta({ ...meta, recipients })} />}
+
       <div className="form-row">
         <label className="field">
           <span>
@@ -99,7 +141,7 @@ function MetaFields({ meta, setMeta }: { meta: Meta; setMeta: (m: Meta) => void 
   );
 }
 
-const DEFAULT_META: Meta = { threatType: 'malware', severity: 'Medium', tlp: 'GREEN', confidence: 70, tags: '', validDays: '' };
+const DEFAULT_META: Meta = { threatType: 'malware', severity: 'Medium', tlp: 'GREEN', confidence: 70, tags: '', validDays: '', recipients: [] };
 
 // Analysts' submissions go through the review queue. The role is read from
 // the server so a role change applies without signing in again.
@@ -164,10 +206,17 @@ function SingleForm({ needsReview }: { needsReview: boolean }) {
         value,
         description,
         ...meta,
+        recipients: meta.tlp === 'AMBER' ? meta.recipients : [],
       });
       setResult({ ...res, key: res.key || res.indicator?.key });
       toast(
-        res.scope === 'review' ? 'Sent for review' : res.scope === 'private' ? 'Stored privately on this node' : 'Indicator signed and queued for the next block',
+        res.scope === 'review'
+          ? 'Sent for review'
+          : res.scope === 'private'
+            ? 'Stored privately on this node'
+            : meta.tlp === 'AMBER' && meta.recipients.length
+              ? 'Encrypted, signed and queued for the next block'
+              : 'Indicator signed and queued for the next block',
         'success',
       );
       setValue('');
@@ -237,7 +286,18 @@ function SingleForm({ needsReview }: { needsReview: boolean }) {
           {error && <div className="note note-error">{error}</div>}
           <div className="btn-row">
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              <Icon name={meta.tlp === 'RED' ? 'lock' : 'key'} size={16} /> {busy ? (needsReview ? 'Submitting…' : 'Signing…') : needsReview ? 'Submit for review' : meta.tlp === 'RED' ? 'Store privately' : 'Sign & share'}
+              <Icon name={meta.tlp === 'RED' || (meta.tlp === 'AMBER' && meta.recipients.length) ? 'lock' : 'key'} size={16} />{' '}
+              {busy
+                ? needsReview
+                  ? 'Submitting…'
+                  : 'Signing…'
+                : needsReview
+                  ? 'Submit for review'
+                  : meta.tlp === 'RED'
+                    ? 'Store privately'
+                    : meta.tlp === 'AMBER' && meta.recipients.length
+                      ? `Encrypt for ${meta.recipients.length} & share`
+                      : 'Sign & share'}
             </button>
           </div>
         </form>

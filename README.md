@@ -37,6 +37,7 @@ No node is special. Any node can go offline and catch up when it returns, and an
 
 **Threat intelligence**
 - **TLP 2.0** (CLEAR / GREEN / AMBER / RED). **TLP:RED indicators stay on the local node** and are never written to the ledger.
+- **Encrypted TLP:AMBER sharing.** Choose which organisations may read an AMBER indicator. It is end-to-end encrypted (X25519 + HKDF-SHA256 + AES-256-GCM). Every node stores and verifies the block, but only the chosen organisations can decrypt it.
 - **Confirm / dispute voting** feeds the trust score, the status (active, verified, disputed, revoked, expired) and organisation reputation.
 - **Reputation-weighted voting.** Each organisation's confirm/dispute votes count ×0.2 to ×1.5 depending on its reputation, so organisations with a good track record carry more weight and one whose reports keep being disputed cannot override others on its own.
 - **Indicator expiry and score decay.** Every indicator has a lifetime (default by type, or set by the analyst). Its trust score fades as it ages and it reads **expired** once the lifetime passes. A new report or confirmation renews it. Exports carry the expiry date (STIX `valid_until`).
@@ -266,6 +267,29 @@ shown score  = round(score × freshness)
 
 ---
 
+## Encrypted TLP:AMBER sharing
+
+TLP:AMBER means "share on a need-to-know basis". On submission, an analyst can tick which organisations may read the indicator (`recipients`: their node IDs). Without recipients, AMBER is shared with the whole network as before.
+
+**Keys.** Besides its Ed25519 signing key, each node has an **X25519 encryption key pair**. It is generated automatically in the node's data directory (`backend/data/`, git-ignored), never in `.env`. A node advertises its encryption public key in the P2P handshake together with an **Ed25519 signature** over it. Peers accept the key only if that signature verifies against the node's identity key, so no one can slip in their own key under another organisation's name.
+
+**Sealing** (`seal()` in `backend/lib/crypto.js`):
+1. The indicator (value, type, severity, description…) is encrypted once with a random 256-bit content key using **AES-256-GCM**.
+2. For each recipient, including the sender, an ephemeral **X25519** key agreement plus **HKDF-SHA256** derives a wrapping key, and the content key is encrypted for that recipient with AES-256-GCM.
+3. The record's random reference is authenticated data, so ciphertext can't be moved into another record. Any change makes decryption fail.
+
+**On the ledger** the new transaction type `INDICATOR_SUBMIT_SEALED` carries only: a random 64-hex `ref`, the recipient list, the ciphertext and an optional `validDays`. The ref is random rather than a hash of the value, because a hash of an IP address could be guessed by trying every address. The transaction is signed, hashed into the Merkle root, gossiped and validated exactly like any other, so every node verifies it without being able to read it.
+
+**Reading.** Every node stores the same public record. When a recipient's analyst opens it, the node decrypts it **in memory for that response only**. The plaintext is never written to the indicator database, and the ciphertext is not sent to the browser. Non-recipients see "🔒 Encrypted · shared with N orgs". Lookup also matches against encrypted records the node can read.
+
+**Limits (by design):**
+- Encrypted records are not voted on and don't affect reputation, because a vote would hint at the contents.
+- They don't merge with other organisations' reports of the same IOC, because that would require revealing the value.
+- Server-side filters and search on value, type or severity don't see inside them.
+- The recipient list itself is public.
+- A recipient must be a peer this node has seen, so that its signed encryption key is known.
+- All nodes must run this version: older nodes reject blocks containing the new transaction type.
+
 ## API
 
 All private routes (`/api/indicators`, `/api/reviews`, `/api/users`, `/api/ledger`, `/api/anchors`, `/api/network`, `/api/stats`) need an `Authorization: Bearer <token>` header from login.
@@ -280,6 +304,7 @@ All private routes (`/api/indicators`, `/api/reviews`, `/api/users`, `/api/ledge
 | GET | `/api/indicators` | List with filters `q, severity, status, type, threatType, tlp, scope, origin, includeRevoked, includeExpired, sort (recent\|score\|oldest), page, limit`. Also returns pending transactions |
 | POST | `/api/indicators` | Share one indicator `{value, type?, threatType, severity, tlp, confidence, tags, description}`. Analysts' submissions go to the review queue (`scope: "review"`). TLP:RED is stored privately |
 | POST | `/api/indicators/bulk` | `{items: [...]}` or `{text, defaults}`, up to 500, with the same review rules |
+| GET | `/api/indicators/recipients` | Organisations an encrypted TLP:AMBER indicator can be shared with (peers with a signed encryption key) |
 | POST | `/api/indicators/lookup` | `{values: [...]}` or `{text}`: checks observables against the ledger |
 | GET | `/api/indicators/export` | `?format=stix` (STIX 2.1 bundle) or `?format=csv`, same filters as the list |
 | GET | `/api/indicators/:key` | Details, on-chain provenance with signature checks, and vote/revoke permissions |

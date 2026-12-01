@@ -685,6 +685,24 @@ input[type='checkbox'] {
   color: var(--bad-text);
   background: rgba(208, 59, 59, 0.12);
 }
+.chip-sealed {
+  color: var(--serious-fg);
+  background: rgba(217, 89, 38, 0.12);
+}
+.chip-indicator_submit_sealed {
+  color: var(--serious-fg);
+  background: rgba(217, 89, 38, 0.15);
+}
+.recipients {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.recipients label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .chip-you {
   margin-left: 6px;
   color: var(--info-fg);

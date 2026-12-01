@@ -9,6 +9,7 @@ import './Verify.css';
 
 const TX_LABEL: Record<string, string> = {
   INDICATOR_SUBMIT: 'Indicator report',
+  INDICATOR_SUBMIT_SEALED: 'Encrypted indicator report (TLP:AMBER)',
   INDICATOR_VOTE: 'Vote',
   INDICATOR_REVOKE: 'Revocation',
 };
@@ -303,6 +304,10 @@ function Summary({ receipt, tampered }: { receipt: Receipt; tampered: string | n
           </div>
           <span className="mono vf-value">{middleTruncate(String(p.value ?? ''), 60)}</span>
         </div>
+      ) : tx.type === 'INDICATOR_SUBMIT_SEALED' ? (
+        <p className="vf-ioc">
+          <span className="mono">🔒 Encrypted contents</span>. The signature and hashes below are verified without decrypting it.
+        </p>
       ) : (
         <p className="vf-ioc">
           <span className="mono">{tx.type === 'INDICATOR_VOTE' ? `${p.verdict} vote` : 'revocation'}</span> on indicator{' '}

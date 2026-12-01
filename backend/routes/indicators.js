@@ -15,7 +15,9 @@ const {
   withFreshness,
   expiredQuery,
   notExpiredQuery,
+  txIndicatorKey,
 } = require('../lib/indicators');
+const { viewFor } = require('../services/sealed');
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PROJECTION = { _id: 0 };
@@ -87,9 +89,32 @@ const { publish, enqueue, recordAutoApproved, notifyQueue, canReview } = require
 
 const REVIEW_MESSAGE = 'Submitted for review. A reviewer must approve it before it is signed onto the shared ledger.';
 
-module.exports = function indicatorRoutes({ auth, ledger, identity }) {
+module.exports = function indicatorRoutes({ auth, ledger, identity, network }) {
   const router = express.Router();
   router.use(auth.requireAuth);
+
+  // What this node may show: sealed records are decrypted in memory only if
+  // this node is a recipient; then the time-based expiry view is applied.
+  const view = (ind, now = Date.now()) => withFreshness(viewFor(ind, identity), now);
+
+  // Reject unknown recipients up front, instead of at review time.
+  function recipientError(data) {
+    if (!data.recipients?.length) return null;
+    const known = new Set((network ? network.recipientDirectory() : []).map((d) => d.nodeId));
+    const others = data.recipients.filter((r) => r !== identity.nodeId);
+    if (!others.length) return 'Choose at least one other organisation to share this TLP:AMBER indicator with.';
+    const unknown = others.filter((r) => !known.has(r));
+    return unknown.length ? `Unknown recipient organisation(s): ${unknown.join(', ')}. Only peers with an encryption key can be chosen.` : null;
+  }
+
+  // Organisations an encrypted TLP:AMBER indicator can be shared with.
+  router.get('/recipients', (req, res) => {
+    const data = (network ? network.recipientDirectory() : [])
+      .filter((d) => d.nodeId !== identity.nodeId)
+      .map(({ nodeId, name, online }) => ({ nodeId, name, online }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ success: true, data });
+  });
 
   router.get('/', async (req, res) => {
     const filter = buildFilter(req.query);
@@ -108,14 +133,14 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     const pending = ledger.pending().map((tx) => ({
       txId: tx.id,
       type: tx.type,
-      key: tx.type === 'INDICATOR_SUBMIT' ? indicatorKey(tx.payload.type, tx.payload.value) : tx.payload.key,
-      value: tx.payload.value,
+      key: txIndicatorKey(tx),
+      value: tx.type === 'INDICATOR_SUBMIT_SEALED' ? 'encrypted (TLP:AMBER)' : tx.payload.value,
       timestamp: tx.timestamp,
     }));
     const now = Date.now();
     res.json({
       success: true,
-      data: data.map((ind) => withFreshness(ind, now)),
+      data: data.map((ind) => view(ind, now)),
       total,
       page,
       pages: Math.max(Math.ceil(total / limit), 1),
@@ -126,9 +151,10 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
   router.get('/export', async (req, res) => {
     const filter = buildFilter({ ...req.query, scope: req.query.includePrivate === 'true' ? undefined : 'ledger' });
     const now = Date.now();
-    const data = (await Indicator.find(filter, PROJECTION).sort({ lastSeen: -1 }).limit(10000).lean()).map((ind) =>
-      withFreshness(ind, now),
-    );
+    // Sealed records are exported only if this node can decrypt them.
+    const data = (await Indicator.find(filter, PROJECTION).sort({ lastSeen: -1 }).limit(10000).lean())
+      .map((ind) => view(ind, now))
+      .filter((ind) => !ind.sealed || ind.unsealed);
     const stamp = new Date().toISOString().slice(0, 10);
     if (req.query.format === 'csv') {
       res.set('Content-Type', 'text/csv; charset=utf-8');
@@ -155,11 +181,19 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     });
     const keys = parsed.filter((p) => p.key).map((p) => p.key);
     const now = Date.now();
-    const found = (await Indicator.find({ key: { $in: keys } }, PROJECTION).lean()).map((ind) => withFreshness(ind, now));
+    const found = (await Indicator.find({ key: { $in: keys } }, PROJECTION).lean()).map((ind) => view(ind, now));
     const byKey = new Map();
     for (const ind of found) {
       // Prefer the shared ledger record over a private one.
       if (!byKey.has(ind.key) || ind.scope === 'ledger') byKey.set(ind.key, ind);
+    }
+    // Encrypted AMBER records this node can read are matched after decryption
+    // (their stored key is a random reference, not a hash of the value).
+    const wanted = new Set(keys);
+    const sealedDocs = await Indicator.find({ scope: 'ledger', sealed: true, 'recipients.nodeId': identity.nodeId }, PROJECTION).lean();
+    for (const doc of sealedDocs) {
+      const ind = view(doc, now);
+      if (ind.unsealed && wanted.has(ind.observableKey) && !byKey.has(ind.observableKey)) byKey.set(ind.observableKey, ind);
     }
     const results = parsed.map((p) => ({ ...p, match: p.key && byKey.has(p.key) ? summary(byKey.get(p.key)) : null }));
     res.json({
@@ -177,13 +211,15 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     if (!check.ok) return res.status(400).json({ success: false, message: check.error });
     const data = check.value;
     const user = req.currentUser;
+    const badRecipients = recipientError(data);
+    if (badRecipients) return res.status(400).json({ success: false, message: badRecipients });
 
     if (!canReview(user)) {
       const sub = await enqueue(data, user);
       return res.status(202).json({ success: true, scope: 'review', message: REVIEW_MESSAGE, key: sub.key, submissionId: sub._id });
     }
 
-    const result = await publish(data, author(req), { ledger, identity });
+    const result = await publish(data, author(req), { ledger, identity, network });
     const sub = await recordAutoApproved(data, user, result);
     if (result.scope === 'private') {
       return res.status(201).json({
@@ -198,7 +234,10 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     return res.status(202).json({
       success: true,
       scope: 'ledger',
-      message: 'Signed and queued. It will be sealed into the next block and broadcast to all peers.',
+      sealed: !!result.sealed,
+      message: result.sealed
+        ? `Encrypted for ${result.recipients.length - 1} organisation(s), signed and queued. Every peer stores the block, but only the chosen organisations can read it.`
+        : 'Signed and queued. It will be sealed into the next block and broadcast to all peers.',
       key: result.key,
       txId: result.txId,
       submissionId: sub._id,
@@ -226,6 +265,11 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
         rejected.push({ value: item.value, error: check.error });
         continue;
       }
+      const badRecipients = recipientError(check.value);
+      if (badRecipients) {
+        rejected.push({ value: item.value, error: badRecipients });
+        continue;
+      }
       const key = indicatorKey(check.value.type, check.value.value);
       if (seen.has(key)) {
         rejected.push({ value: item.value, error: 'Duplicate in this import.' });
@@ -237,9 +281,9 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
         const sub = await enqueue(check.value, req.currentUser, { notify: false });
         accepted.push({ ...entry, scope: 'review', submissionId: sub._id });
       } else {
-        const result = await publish(check.value, author(req), { ledger, identity });
+        const result = await publish(check.value, author(req), { ledger, identity, network });
         await recordAutoApproved(check.value, req.currentUser, result);
-        accepted.push({ ...entry, scope: result.scope, ...(result.txId ? { txId: result.txId } : {}) });
+        accepted.push({ ...entry, key: result.key, scope: result.scope, ...(result.txId ? { txId: result.txId } : {}) });
       }
     }
     const reviewed = accepted.some((a) => a.scope === 'review');
@@ -253,7 +297,7 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
   });
 
   router.get('/:key', async (req, res) => {
-    const docs = (await Indicator.find({ key: req.params.key }, PROJECTION).lean()).map((d) => withFreshness(d));
+    const docs = (await Indicator.find({ key: req.params.key }, PROJECTION).lean()).map((d) => view(d));
     const ind = docs.find((d) => d.scope === req.query.scope) || docs.find((d) => d.scope === 'ledger') || docs[0];
     if (!ind) return res.status(404).json({ success: false, message: 'Indicator not found.' });
 
@@ -294,7 +338,7 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
       data: ind,
       provenance,
       permissions: {
-        canVote: ind.scope === 'ledger' && !isReporter && ind.status !== 'revoked',
+        canVote: ind.scope === 'ledger' && !ind.sealed && !isReporter && ind.status !== 'revoked',
         canRevoke: isOwn && ind.status !== 'revoked',
         myVote,
       },
@@ -309,6 +353,7 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     const ind = await Indicator.findOne({ key: req.params.key, scope: 'ledger' }, PROJECTION).lean();
     if (!ind) return res.status(404).json({ success: false, message: 'Indicator not found on the ledger.' });
     if (ind.status === 'revoked') return res.status(400).json({ success: false, message: 'This indicator was revoked.' });
+    if (ind.sealed) return res.status(400).json({ success: false, message: 'Encrypted TLP:AMBER indicators cannot be voted on.' });
     if (ind.reporters.some((r) => r.nodeId === identity.nodeId)) {
       return res.status(400).json({
         success: false,

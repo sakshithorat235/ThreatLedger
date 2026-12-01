@@ -6,7 +6,7 @@
 // No node is special; any node can go offline and catch up when it returns.
 
 const events = require('./events');
-const { fingerprint } = require('../lib/crypto');
+const { fingerprint, verify } = require('../lib/crypto');
 const { isBetterChain } = require('../lib/chain');
 
 class Network {
@@ -27,6 +27,8 @@ class Network {
       name: this.identity.name,
       url: this.self,
       publicKey: this.identity.publicKey,
+      encryptionKey: this.identity.encryptionPublicKey,
+      encryptionKeySig: this.identity.encryptionKeySig,
       height: this.ledger.height,
       tipHash: this.ledger.tip?.hash,
       peers: [...this.peers.values()].filter((p) => p.status === 'online').map((p) => p.url),
@@ -34,7 +36,22 @@ class Network {
   }
 
   listPeers() {
-    return [...this.peers.values()].map(({ publicKey, ...p }) => p);
+    return [...this.peers.values()].map(({ publicKey, encryptionKey, ...p }) => ({ ...p, canReceiveSealed: !!encryptionKey }));
+  }
+
+  // Organisations that can be chosen as recipients of a sealed (encrypted)
+  // indicator: known peers whose encryption key is signed by their node key.
+  // Offline peers stay listed; their key is still valid.
+  recipientDirectory() {
+    const byNode = new Map();
+    for (const p of this.peers.values()) {
+      if (!p.nodeId || !p.encryptionKey) continue;
+      const prev = byNode.get(p.nodeId);
+      if (!prev || p.status === 'online') {
+        byNode.set(p.nodeId, { nodeId: p.nodeId, name: p.name, encryptionKey: p.encryptionKey, online: p.status === 'online' });
+      }
+    }
+    return [...byNode.values()];
   }
 
   async request(url, path, { method = 'GET', body, timeoutMs = 4000 } = {}) {
@@ -58,11 +75,17 @@ class Network {
       return false;
     }
     const prev = this.peers.get(url);
+    // Accept an encryption key only if it is signed by the peer's node key.
+    let encryptionKey = prev?.nodeId === info.nodeId ? prev.encryptionKey || null : null;
+    if (typeof info.encryptionKey === 'string' && verify(info.encryptionKey, info.encryptionKeySig, info.publicKey)) {
+      encryptionKey = info.encryptionKey;
+    }
     const peer = {
       url,
       nodeId: info.nodeId,
       name: info.name,
       publicKey: info.publicKey,
+      encryptionKey,
       height: info.height ?? prev?.height ?? 0,
       tipHash: info.tipHash ?? prev?.tipHash ?? null,
       status: 'online',

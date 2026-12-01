@@ -28,6 +28,7 @@ const DEFAULT_TTL_DAYS = {
   cve: 365,
 };
 const MAX_TTL_DAYS = 730;
+const MAX_RECIPIENTS = 20;
 const defaultTtlDays = (type) => DEFAULT_TTL_DAYS[type] || 90;
 
 // Analysts share "defanged" IOCs (hxxp://evil[.]com) so they are not
@@ -97,6 +98,17 @@ function indicatorKey(type, value) {
   return sha256(`${type}:${value}`);
 }
 
+// The indicator a transaction affects. A sealed indicator is identified by a
+// random reference, because a hash of its value could be guessed (there are
+// only so many IPv4 addresses) and would reveal it.
+function txIndicatorKey(tx) {
+  if (!tx || !tx.payload) return null;
+  if (tx.type === 'INDICATOR_SUBMIT') return indicatorKey(tx.payload.type, tx.payload.value);
+  if (tx.type === 'INDICATOR_SUBMIT_SEALED') return isRef(tx.payload.ref) ? tx.payload.ref : null;
+  return typeof tx.payload.key === 'string' ? tx.payload.key : null;
+}
+const isRef = (r) => typeof r === 'string' && /^[a-f0-9]{64}$/.test(r);
+
 // Validate and normalise an analyst's submission. Returns either
 // { ok: true, value } or { ok: false, error }.
 function validateSubmission(input) {
@@ -147,8 +159,20 @@ function validateSubmission(input) {
     }
   }
 
+  // Encrypted TLP:AMBER: the node IDs of the organisations allowed to read
+  // it. Only meaningful for AMBER; without recipients AMBER is shared with
+  // every node as before.
+  let recipients;
+  if (tlp === 'AMBER' && input.recipients !== undefined && input.recipients !== null && input.recipients !== '') {
+    const raw = Array.isArray(input.recipients) ? input.recipients : String(input.recipients).split(',');
+    recipients = [...new Set(raw.map((r) => String(r).trim().toLowerCase()).filter(Boolean))];
+    if (recipients.some((r) => !/^[a-f0-9]{16}$/.test(r))) return invalid('Recipients must be organisation node IDs.');
+    if (recipients.length > MAX_RECIPIENTS) return invalid(`Share with at most ${MAX_RECIPIENTS} organisations.`);
+  }
+
   const value_ = { type, value, threatType, severity, tlp, confidence, tags, description };
   if (validDays !== undefined) value_.validDays = validDays;
+  if (recipients && recipients.length) value_.recipients = recipients;
   return { ok: true, value: value_ };
 }
 
@@ -216,10 +240,46 @@ function applyTransaction(existing, tx, blockIndex) {
     return derive(ind);
   }
 
+  if (tx.type === 'INDICATOR_SUBMIT_SEALED') {
+    // Every node stores the same public record: who shared it, with whom,
+    // and the ciphertext. Contents are decrypted only when a recipient reads it.
+    if (existing || !isRef(p.ref) || !p.sealed || typeof p.sealed !== 'object' || !Array.isArray(p.recipients)) return null;
+    const validDays = Number.isInteger(p.validDays) && p.validDays >= 1 && p.validDays <= MAX_TTL_DAYS ? p.validDays : null;
+    return derive({
+      key: p.ref,
+      scope: 'ledger',
+      sealed: true,
+      type: 'sealed',
+      value: 'encrypted',
+      threatType: 'other',
+      severity: null,
+      tlp: 'AMBER',
+      confidence: null,
+      tags: [],
+      description: '',
+      origin: node,
+      recipients: p.recipients
+        .filter((r) => r && typeof r.nodeId === 'string')
+        .slice(0, MAX_RECIPIENTS + 1)
+        .map((r) => ({ nodeId: r.nodeId, nodeName: typeof r.nodeName === 'string' ? r.nodeName : '' })),
+      sealedPayload: p.sealed,
+      reporters: [{ ...node, author: tx.author?.name || 'unknown', txId: tx.id, blockIndex, timestamp: tx.timestamp, validDays }],
+      votes: [],
+      revoked: null,
+      firstSeen: tx.timestamp,
+      lastSeen: tx.timestamp,
+      blockIndex,
+      txId: tx.id,
+    });
+  }
+
   if (!existing) return null;
 
   if (tx.type === 'INDICATOR_VOTE') {
     if (!VERDICTS.includes(p.verdict)) return null;
+    // Only recipients could judge a sealed indicator, and a vote would hint
+    // at its contents, so sealed indicators are not voted on.
+    if (existing.sealed) return null;
     if (existing.reporters.some((r) => r.nodeId === node.nodeId)) return null;
     const ind = clone(existing);
     ind.votes = [
@@ -289,7 +349,7 @@ function voteWeight(reputation) {
 function computeReputations(indicators) {
   const counts = new Map();
   for (const ind of indicators) {
-    if (!ind || ind.scope !== 'ledger' || !ind.origin) continue;
+    if (!ind || ind.scope !== 'ledger' || !ind.origin || ind.sealed) continue;
     const id = ind.origin.nodeId;
     const c = counts.get(id) || { submissions: 0, confirmationsReceived: 0, disputesReceived: 0, corroborations: 0, revoked: 0 };
     c.submissions += 1;
@@ -311,7 +371,7 @@ function reweigh(indicators) {
   const reps = computeReputations(list);
   const changed = [];
   for (const ind of list) {
-    if (!ind || ind.scope !== 'ledger') continue;
+    if (!ind || ind.scope !== 'ledger' || ind.sealed) continue;
     const before = canonicalWeights(ind);
     derive(ind, reps);
     if (canonicalWeights(ind) !== before) changed.push(ind);
@@ -326,6 +386,17 @@ function canonicalWeights(ind) {
 // Recompute the network trust score and status from reports and votes.
 // Without reputations (e.g. mid-block), every vote has weight 1.
 function derive(ind, reputations = null) {
+  if (ind.sealed) {
+    // Sealed records carry no public confidence or votes, so they have no
+    // network trust score; recipients see a score from the decrypted data.
+    ind.score = 0;
+    ind.confirmations = 0;
+    ind.disputes = 0;
+    ind.weightedConfirmations = 0;
+    ind.weightedDisputes = 0;
+    ind.status = ind.revoked ? 'revoked' : 'active';
+    return applyExpiry(ind);
+  }
   const weightOf = (nodeId) => (reputations ? voteWeight(reputations.get(nodeId) ?? NEUTRAL_REPUTATION) : 1);
   ind.votes = ind.votes.map((v) => ({ ...v, weight: weightOf(v.nodeId) }));
 
@@ -349,7 +420,10 @@ function derive(ind, reputations = null) {
   else if (wDisputes >= 0.5 && wDisputes > corroborations) ind.status = 'disputed';
   else if (corroborations >= 2) ind.status = 'verified';
   else ind.status = 'active';
+  return applyExpiry(ind);
+}
 
+function applyExpiry(ind) {
   // Expiry. Only transaction timestamps are used, so every node replaying
   // the chain computes the same expiresAt. A new report or a confirmation
   // resets the clock; a dispute does not.
@@ -380,13 +454,45 @@ function withFreshness(ind, now = Date.now()) {
   return {
     ...ind,
     baseScore,
-    score: Math.round(baseScore * factor),
+    score: Number.isFinite(baseScore) ? Math.round(baseScore * factor) : baseScore,
     freshness: Math.round(factor * 100),
     ttlDays,
     lastActivity,
     expiresAt,
     expired,
     status: ind.status === 'revoked' ? 'revoked' : expired ? 'expired' : ind.status,
+  };
+}
+
+// A recipient's view of a sealed indicator: decrypted fields merged in, and
+// the ciphertext dropped from the response. Anyone else gets the public
+// placeholder. `openFn(sealed, aad)` returns the plaintext or null.
+function unsealView(ind, nodeId, openFn) {
+  if (!ind || !ind.sealed) return ind;
+  const { sealedPayload, ...pub } = ind;
+  const isRecipient = (ind.recipients || []).some((r) => r.nodeId === nodeId);
+  if (!isRecipient) return { ...pub, unsealed: false };
+  let data = null;
+  try {
+    data = openFn(sealedPayload, ind.key);
+  } catch {
+    return { ...pub, unsealed: false, unsealError: 'Could not decrypt: the ciphertext failed authentication.' };
+  }
+  if (!data) return { ...pub, unsealed: false };
+  const confidence = Number.isFinite(data.confidence) ? data.confidence : 60;
+  return {
+    ...pub,
+    unsealed: true,
+    type: data.type,
+    value: data.value,
+    threatType: data.threatType || 'other',
+    severity: data.severity || 'Medium',
+    confidence,
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    description: data.description || '',
+    // Same base formula as a fresh report with no votes.
+    score: Math.max(0, Math.min(100, Math.round(0.6 * confidence + 20))),
+    observableKey: data.type && data.value ? indicatorKey(data.type, data.value) : null,
   };
 }
 
@@ -404,7 +510,7 @@ function replayChain(blocks) {
   const state = new Map();
   for (const block of blocks) {
     for (const tx of block.transactions) {
-      const key = tx.type === 'INDICATOR_SUBMIT' ? indicatorKey(tx.payload.type, tx.payload.value) : tx.payload?.key;
+      const key = txIndicatorKey(tx);
       if (!key) continue;
       const next = applyTransaction(state.get(key) || null, tx, block.index);
       if (next) state.set(key, next);
@@ -556,6 +662,9 @@ module.exports = {
   detectType,
   normalizeValue,
   indicatorKey,
+  txIndicatorKey,
+  unsealView,
+  MAX_RECIPIENTS,
   validateSubmission,
   applyTransaction,
   derive,

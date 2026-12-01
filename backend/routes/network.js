@@ -127,7 +127,9 @@ module.exports = function networkRoutes({ auth, ledger, network, identity, start
 
     // "Active" here means not revoked and not expired.
     const now = Date.now();
-    const active = { scope: 'ledger', status: { $ne: 'revoked' }, ...notExpiredQuery(now) };
+    // Encrypted AMBER records have no public severity/type, so they are left
+    // out of the breakdown charts (they still count in the totals).
+    const active = { scope: 'ledger', sealed: { $ne: true }, status: { $ne: 'revoked' }, ...notExpiredQuery(now) };
     const [statusCounts, expiredCount, bySeverity, byThreatType, byType, privateCount, recentBlocks, top, orgs] = await Promise.all([
       Indicator.aggregate([
         { $match: { scope: 'ledger', $or: [{ status: 'revoked' }, notExpiredQuery(now)] } },
@@ -157,7 +159,7 @@ module.exports = function networkRoutes({ auth, ledger, network, identity, start
         txTotal++;
         const slot = timeline[Math.floor((tx.timestamp - since) / DAY)];
         if (slot) {
-          if (tx.type === 'INDICATOR_SUBMIT') slot.submissions++;
+          if (tx.type === 'INDICATOR_SUBMIT' || tx.type === 'INDICATOR_SUBMIT_SEALED') slot.submissions++;
           else slot.votes++;
         }
         if (recent.length < 12) {
@@ -168,10 +170,10 @@ module.exports = function networkRoutes({ auth, ledger, network, identity, start
             author: tx.author?.name,
             timestamp: tx.timestamp,
             blockIndex: b.index,
-            value: tx.payload.value,
+            value: tx.type === 'INDICATOR_SUBMIT_SEALED' ? `encrypted for ${(tx.payload.recipients?.length || 1) - 1} org(s)` : tx.payload.value,
             indicatorType: tx.payload.type,
             severity: tx.payload.severity,
-            key: tx.payload.key,
+            key: tx.payload.key || tx.payload.ref,
             verdict: tx.payload.verdict,
           });
         }

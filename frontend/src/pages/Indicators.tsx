@@ -204,9 +204,18 @@ export default function Indicators({ param }: { param?: string }) {
                     <td>
                       <div className="ioc-cell">
                         <TypeChip type={i.type} />
-                        <span className={`mono ioc ${i.status === 'revoked' ? 'struck' : ''}`} title={i.value}>
-                          {middleTruncate(i.value, 34)}
-                        </span>
+                        {i.sealed && !i.unsealed ? (
+                          <span className="muted small">Encrypted · shared with {(i.recipients?.length || 1) - 1} org(s)</span>
+                        ) : (
+                          <span className={`mono ioc ${i.status === 'revoked' ? 'struck' : ''}`} title={i.value}>
+                            {middleTruncate(i.value, 34)}
+                          </span>
+                        )}
+                        {i.sealed && (
+                          <span className="chip chip-sealed" title={i.unsealed ? 'Encrypted TLP:AMBER. Decrypted for you because your organisation is a recipient.' : 'Encrypted TLP:AMBER. Your organisation is not a recipient.'}>
+                            <Icon name="lock" size={11} /> {i.unsealed ? 'encrypted' : 'sealed'}
+                          </span>
+                        )}
                         {i.scope === 'private' && (
                           <span className="chip chip-private" title="Stored only on this node">
                             <Icon name="lock" size={11} /> private
@@ -215,15 +224,11 @@ export default function Indicators({ param }: { param?: string }) {
                       </div>
                     </td>
                     <td className="nowrap">{threatLabel(i.threatType)}</td>
-                    <td>
-                      <SeverityBadge severity={i.severity} />
-                    </td>
+                    <td>{i.severity ? <SeverityBadge severity={i.severity} /> : <span className="muted">—</span>}</td>
                     <td>
                       <TlpBadge tlp={i.tlp} />
                     </td>
-                    <td>
-                      <ScoreBar score={i.score} />
-                    </td>
+                    <td>{i.sealed && !i.unsealed ? <span className="muted">—</span> : <ScoreBar score={i.score} />}</td>
                     <td>
                       <div className="cell-stack">
                         <StatusBadge status={i.status} />
@@ -312,15 +317,23 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
       <div className="panel-head">
         <div className="badges">
           <TypeChip type={ind.type} />
-          <SeverityBadge severity={ind.severity} />
+          {ind.severity && <SeverityBadge severity={ind.severity} />}
           <TlpBadge tlp={ind.tlp} />
           <StatusBadge status={ind.status} />
         </div>
         <div className="ioc-big">
-          <span className={`mono ${ind.status === 'revoked' ? 'struck' : ''}`}>{ind.value}</span>
-          <button type="button" className="icon-btn" onClick={() => { copy(ind.value); toast('Copied to clipboard'); }} aria-label="Copy value">
-            <Icon name="copy" size={16} />
-          </button>
+          {ind.sealed && !ind.unsealed ? (
+            <span className="muted">
+              <Icon name="lock" size={16} /> Encrypted
+            </span>
+          ) : (
+            <>
+              <span className={`mono ${ind.status === 'revoked' ? 'struck' : ''}`}>{ind.value}</span>
+              <button type="button" className="icon-btn" onClick={() => { copy(ind.value); toast('Copied to clipboard'); }} aria-label="Copy value">
+                <Icon name="copy" size={16} />
+              </button>
+            </>
+          )}
         </div>
         <p className="muted">
           {threatLabel(ind.threatType)} · first reported by <strong>{ind.origin.nodeName}</strong> {timeAgo(ind.firstSeen)}
@@ -330,6 +343,19 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
       {ind.scope === 'private' && (
         <div className="note note-info">
           <Icon name="lock" size={16} /> TLP:RED. This indicator is stored only on this node and was never broadcast to the network.
+        </div>
+      )}
+      {ind.sealed && (
+        <div className="note note-info">
+          <Icon name="lock" size={16} />{' '}
+          {ind.unsealed
+            ? 'TLP:AMBER, end-to-end encrypted. Decrypted on this node because your organisation is a recipient. Other nodes store only the ciphertext.'
+            : ind.unsealError
+              ? ind.unsealError
+              : "TLP:AMBER, end-to-end encrypted. Your organisation is not a recipient, so this node can verify the block and signature but cannot read the contents."}
+          <div className="small">
+            Readable by: {(ind.recipients || []).map((r) => r.nodeName || r.nodeId).join(', ')}
+          </div>
         </div>
       )}
       {ind.status === 'expired' && (
@@ -345,48 +371,50 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
         </div>
       )}
 
-      <div className="trust">
-        <div className="trust-score">
-          <span className="trust-num">{ind.score}</span>
-          <span className="muted small">trust score</span>
+      {!(ind.sealed && !ind.unsealed) && (
+        <div className="trust">
+          <div className="trust-score">
+            <span className="trust-num">{ind.score}</span>
+            <span className="muted small">trust score</span>
+          </div>
+          <dl className="trust-facts">
+            <div>
+              <dt>Reporters</dt>
+              <dd>{ind.reporters?.length || 0}</dd>
+            </div>
+            <div>
+              <dt>Confirmations</dt>
+              <dd className="text-good" title="Weighted by each organisation's reputation">
+                {confirms.length}
+                {weighted(ind.weightedConfirmations, confirms.length)}
+              </dd>
+            </div>
+            <div>
+              <dt>Disputes</dt>
+              <dd className="text-bad" title="Weighted by each organisation's reputation">
+                {disputes.length}
+                {weighted(ind.weightedDisputes, disputes.length)}
+              </dd>
+            </div>
+            <div>
+              <dt>Confidence</dt>
+              <dd>{ind.confidence}%</dd>
+            </div>
+            {ind.expiresAt && (
+              <div>
+                <dt>Freshness</dt>
+                <dd title={ind.baseScore !== undefined ? `Score before ageing: ${ind.baseScore}` : undefined}>{ind.freshness ?? 100}%</dd>
+              </div>
+            )}
+            {ind.expiresAt && (
+              <div>
+                <dt>{ind.status === 'expired' ? 'Expired' : 'Expires'}</dt>
+                <dd title={dateTime(ind.expiresAt)}>{timeUntil(ind.expiresAt)}</dd>
+              </div>
+            )}
+          </dl>
         </div>
-        <dl className="trust-facts">
-          <div>
-            <dt>Reporters</dt>
-            <dd>{ind.reporters?.length || 0}</dd>
-          </div>
-          <div>
-            <dt>Confirmations</dt>
-            <dd className="text-good" title="Weighted by each organisation's reputation">
-              {confirms.length}
-              {weighted(ind.weightedConfirmations, confirms.length)}
-            </dd>
-          </div>
-          <div>
-            <dt>Disputes</dt>
-            <dd className="text-bad" title="Weighted by each organisation's reputation">
-              {disputes.length}
-              {weighted(ind.weightedDisputes, disputes.length)}
-            </dd>
-          </div>
-          <div>
-            <dt>Confidence</dt>
-            <dd>{ind.confidence}%</dd>
-          </div>
-          {ind.expiresAt && (
-            <div>
-              <dt>Freshness</dt>
-              <dd title={ind.baseScore !== undefined ? `Score before ageing: ${ind.baseScore}` : undefined}>{ind.freshness ?? 100}%</dd>
-            </div>
-          )}
-          {ind.expiresAt && (
-            <div>
-              <dt>{ind.status === 'expired' ? 'Expired' : 'Expires'}</dt>
-              <dd title={dateTime(ind.expiresAt)}>{timeUntil(ind.expiresAt)}</dd>
-            </div>
-          )}
-        </dl>
-      </div>
+      )}
 
       {ind.description && <p className="desc">{ind.description}</p>}
       {ind.tags.length > 0 && (
