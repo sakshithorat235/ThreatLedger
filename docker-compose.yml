@@ -8,15 +8,41 @@ services:
     volumes:
       - mongo-data:/data/db
 
+  # Local EVM chain (chainId 31337) for public anchoring of ledger blocks.
+  # State is persisted so anchors survive restarts.
+  chain:
+    image: ghcr.io/foundry-rs/foundry:stable
+    user: root
+    command: ["exec anvil --host 0.0.0.0 --chain-id 31337 --state /state/anvil.json --state-interval 5"]
+    ports:
+      - "127.0.0.1:8545:8545"
+    volumes:
+      - chain-data:/state
+
+  # One-shot: deploys the ThreatLedgerAnchor contract before nodes start
+  # (idempotent; reuses the existing deployment).
+  anchor-deploy:
+    build: ./backend
+    command: ["node", "scripts/deploy-anchor.js"]
+    environment:
+      ANCHOR_RPC_URL: http://chain:8545
+    depends_on: [chain]
+    restart: "no"
+
   node1: &node
     build: ./backend
-    depends_on: [mongo]
+    depends_on:
+      mongo:
+        condition: service_started
+      anchor-deploy:
+        condition: service_completed_successfully
     environment: &env
       PORT: 5001
       NODE_NAME: Northwind Bank SOC
       NODE_URL: http://node1:5001
       MONGODB_URI: mongodb://mongo:27017/threatledger_node1
       PEERS: http://node2:5002,http://node3:5003
+      ANCHOR_RPC_URL: http://chain:8545
     ports: ["5001:5001"]
     volumes: [node1-keys:/app/data]
 
@@ -51,6 +77,7 @@ services:
 
 volumes:
   mongo-data:
+  chain-data:
   node1-keys:
   node2-keys:
   node3-keys:

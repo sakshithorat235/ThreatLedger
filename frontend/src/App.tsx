@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { activeSession, api, setActiveSession, type Session } from './api';
-import { LiveContext, ToastContext, navigate, useLiveConnection, useRoute, useToastState, type LiveEvent } from './hooks';
-import { Icon, Logo } from './components/ui';
+import { LiveContext, ToastContext, navigate, useApi, useLiveConnection, useRoute, useTheme, useToastState, type LiveEvent } from './hooks';
+import { Icon, Logo, ThemeToggle } from './components/ui';
 import AuthPage from './pages/Auth';
 import Dashboard from './pages/Dashboard';
 import Indicators from './pages/Indicators';
@@ -9,22 +9,60 @@ import Submit from './pages/Submit';
 import Lookup from './pages/Lookup';
 import Ledger from './pages/Ledger';
 import Network from './pages/Network';
+import Reviews from './pages/Reviews';
+import Verify from './pages/Verify';
+import Users from './pages/Users';
 
-const NAV = [
-  { id: 'dashboard', label: 'Overview', icon: 'grid' },
-  { id: 'indicators', label: 'Indicators', icon: 'list' },
-  { id: 'submit', label: 'Share intel', icon: 'plus' },
-  { id: 'lookup', label: 'IOC lookup', icon: 'search' },
-  { id: 'ledger', label: 'Ledger', icon: 'blocks' },
-  { id: 'network', label: 'Network', icon: 'network' },
+type Role = 'analyst' | 'reviewer' | 'admin';
+interface NavItem {
+  id: string;
+  label: string | ((role: Role) => string);
+  icon: string;
+  roles?: Role[];
+}
+
+const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: 'Intelligence',
+    items: [
+      { id: 'dashboard', label: 'Overview', icon: 'grid' },
+      { id: 'indicators', label: 'Indicators', icon: 'list' },
+      { id: 'submit', label: 'Share intel', icon: 'plus' },
+      { id: 'reviews', label: (r) => (r === 'analyst' ? 'My submissions' : 'Review queue'), icon: 'inbox' },
+      { id: 'lookup', label: 'IOC lookup', icon: 'search' },
+    ],
+  },
+  {
+    title: 'Integrity',
+    items: [
+      { id: 'verify', label: 'Verify proof', icon: 'shield' },
+      { id: 'ledger', label: 'Ledger', icon: 'blocks' },
+      { id: 'network', label: 'Network', icon: 'network' },
+    ],
+  },
+  { title: 'Administration', items: [{ id: 'users', label: 'Users', icon: 'users', roles: ['admin'] }] },
 ];
+
+// Pending-review count shown next to the queue link; refreshes on live events.
+function ReviewBadge() {
+  const { data } = useApi<{ pending: number }>('/reviews/count');
+  if (!data?.pending) return null;
+  return (
+    <span className="nav-badge" aria-label={`${data.pending} pending`}>
+      {data.pending > 99 ? '99+' : data.pending}
+    </span>
+  );
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(activeSession);
   const { toasts, push, dismiss } = useToastState();
   const [nodeName, setNodeName] = useState('');
   const route = useRoute();
-  const page = NAV.some((n) => n.id === route[0]) ? route[0] : 'dashboard';
+  const { theme, cycle } = useTheme();
+  const role = (session?.user.role || 'analyst') as Role;
+  const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((n) => !n.roles || n.roles.includes(role)) })).filter((g) => g.items.length);
+  const page = groups.some((g) => g.items.some((n) => n.id === route[0])) ? route[0] : 'dashboard';
 
   const signOut = useCallback(() => {
     setActiveSession(null);
@@ -57,6 +95,8 @@ export default function App() {
         push(`Switched to the network's longest chain (height #${e.data.height})`);
       } else if (e.type === 'peer') {
         push(`${e.data.name || e.data.url} is now ${e.data.status}`, e.data.status === 'online' ? 'success' : 'error');
+      } else if (e.type === 'review' && typeof e.data.message === 'string') {
+        push(e.data.message);
       }
     },
     [push],
@@ -66,6 +106,9 @@ export default function App() {
   if (!session) {
     return (
       <ToastContext.Provider value={push}>
+        <div className="auth-theme">
+          <ThemeToggle theme={theme} onCycle={cycle} />
+        </div>
         <AuthPage
           initialNode={activeSession()?.node}
           onSignedIn={(s) => {
@@ -89,11 +132,22 @@ export default function App() {
               <span>ThreatLedger</span>
             </a>
             <nav className="nav" aria-label="Main">
-              {NAV.map((n) => (
-                <a key={n.id} href={`#/${n.id}`} className={`nav-item ${page === n.id ? 'active' : ''}`} aria-current={page === n.id ? 'page' : undefined}>
-                  <Icon name={n.icon} />
-                  <span>{n.label}</span>
-                </a>
+              {groups.map((g) => (
+                <div key={g.title} className="nav-group">
+                  <span className="nav-group-title">{g.title}</span>
+                  {g.items.map((n) => (
+                    <a
+                      key={n.id}
+                      href={`#/${n.id}`}
+                      className={`nav-item ${page === n.id ? 'active' : ''}`}
+                      aria-current={page === n.id ? 'page' : undefined}
+                    >
+                      <Icon name={n.icon} />
+                      <span>{typeof n.label === 'function' ? n.label(role) : n.label}</span>
+                      {n.id === 'reviews' && role !== 'analyst' && <ReviewBadge />}
+                    </a>
+                  ))}
+                </div>
               ))}
             </nav>
             <div className="sidebar-foot">
@@ -112,6 +166,7 @@ export default function App() {
                   <strong>{session.user.name}</strong>
                   <span className="small muted">{session.user.role}</span>
                 </div>
+                <ThemeToggle theme={theme} onCycle={cycle} />
                 <button type="button" className="icon-btn" onClick={signOut} title="Sign out" aria-label="Sign out">
                   <Icon name="logout" />
                 </button>
@@ -125,6 +180,9 @@ export default function App() {
             {page === 'lookup' && <Lookup />}
             {page === 'ledger' && <Ledger param={route[1]} />}
             {page === 'network' && <Network user={session.user} />}
+            {page === 'reviews' && <Reviews user={session.user} />}
+            {page === 'verify' && <Verify param={route[1]} />}
+            {page === 'users' && <Users user={session.user} />}
           </main>
         </div>
         <Toasts toasts={toasts} dismiss={dismiss} />

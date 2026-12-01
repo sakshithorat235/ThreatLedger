@@ -189,7 +189,6 @@ export default function Indicators({ param }: { param?: string }) {
                   <th>Trust</th>
                   <th>Status</th>
                   <th>Reported by</th>
-                  <th>Last activity</th>
                 </tr>
               </thead>
               <tbody>
@@ -205,7 +204,7 @@ export default function Indicators({ param }: { param?: string }) {
                       <div className="ioc-cell">
                         <TypeChip type={i.type} />
                         <span className={`mono ioc ${i.status === 'revoked' ? 'struck' : ''}`} title={i.value}>
-                          {middleTruncate(i.value, 44)}
+                          {middleTruncate(i.value, 34)}
                         </span>
                         {i.scope === 'private' && (
                           <span className="chip chip-private" title="Stored only on this node">
@@ -214,7 +213,7 @@ export default function Indicators({ param }: { param?: string }) {
                         )}
                       </div>
                     </td>
-                    <td>{threatLabel(i.threatType)}</td>
+                    <td className="nowrap">{threatLabel(i.threatType)}</td>
                     <td>
                       <SeverityBadge severity={i.severity} />
                     </td>
@@ -227,8 +226,12 @@ export default function Indicators({ param }: { param?: string }) {
                     <td>
                       <StatusBadge status={i.status} />
                     </td>
-                    <td className="nowrap">{i.origin?.nodeName}</td>
-                    <td className="nowrap muted">{timeAgo(i.lastSeen)}</td>
+                    <td>
+                      <div className="cell-stack">
+                        <span className="nowrap">{i.origin?.nodeName}</span>
+                        <span className="small muted nowrap">{timeAgo(i.lastSeen)}</span>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -445,6 +448,23 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
                     Block #{p.blockIndex}
                   </button>{' '}
                   · tx <Hash value={p.txId} n={10} label="Transaction" /> · {dateTime(p.timestamp)}
+                </div>
+                <div className="btn-row" style={{ marginTop: 6 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('verify', p.txId)} title="Verify this record independently in your browser">
+                    <Icon name="shield" size={13} /> Verify
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Download a self-contained integrity receipt (JSON)"
+                    onClick={() =>
+                      api
+                        .download(`/ledger/receipt/${p.txId}?download=1`, `threatledger-receipt-${p.txId.slice(0, 12)}.json`)
+                        .catch((err: Error) => toast(err.message, 'error'))
+                    }
+                  >
+                    <Icon name="download" size={13} /> Receipt
+                  </button>
                 </div>
               </li>
             ))}

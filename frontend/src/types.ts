@@ -7,7 +7,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  role: 'analyst' | 'admin';
+  role: 'analyst' | 'reviewer' | 'admin';
 }
 
 export interface NodeRef {

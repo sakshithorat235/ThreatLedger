@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const User = require('../models/user');
 
 function createAuth(secret) {
   function readToken(req) {
@@ -20,11 +21,26 @@ function createAuth(secret) {
     }
   }
 
+  // Checks the user's *current* role in the database, so role changes take
+  // effect immediately without signing in again. Must follow requireAuth.
+  // requireRole() with no roles just loads req.currentUser.
+  function requireRole(...roles) {
+    return async (req, res, next) => {
+      const user = await User.findById(req.user.id, { password: 0 }).lean();
+      if (!user) return res.status(401).json({ success: false, message: 'Account no longer exists.' });
+      req.currentUser = user;
+      if (roles.length && !roles.includes(user.role)) {
+        return res.status(403).json({ success: false, message: `This action requires the ${roles.join(' or ')} role.` });
+      }
+      return next();
+    };
+  }
+
   function signToken(user) {
     return jwt.sign({ id: user._id.toString(), name: user.name, role: user.role }, secret, { expiresIn: '8h' });
   }
 
-  return { requireAuth, signToken };
+  return { requireAuth, requireRole, signToken };
 }
 
 // Small in-memory limiter for credential endpoints.

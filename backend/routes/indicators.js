@@ -10,7 +10,6 @@ const {
   detectType,
   normalizeValue,
   indicatorKey,
-  applyTransaction,
   toStixBundle,
   toCsv,
 } = require('../lib/indicators');
@@ -64,22 +63,11 @@ const SORTS = {
   oldest: { firstSeen: 1 },
 };
 
-// Store a TLP:RED indicator on this node only. It never enters the ledger.
-async function savePrivate(data, req, identity) {
-  const key = indicatorKey(data.type, data.value);
-  const existing = await Indicator.findOne({ key, scope: 'private' }, PROJECTION).lean();
-  const pseudoTx = {
-    id: `private-${Date.now()}`,
-    type: 'INDICATOR_SUBMIT',
-    payload: data,
-    origin: { nodeId: identity.nodeId, nodeName: identity.name },
-    author: author(req),
-    timestamp: Date.now(),
-  };
-  const next = { ...applyTransaction(existing, pseudoTx, null), scope: 'private' };
-  await Indicator.replaceOne({ key, scope: 'private' }, next, { upsert: true });
-  return next;
-}
+// Analysts' submissions wait for review; reviewers/admins publish directly
+// (TLP:RED to this node's private store, everything else to the ledger).
+const { publish, enqueue, recordAutoApproved, notifyQueue, canReview } = require('../services/publish');
+
+const REVIEW_MESSAGE = 'Submitted for review. A reviewer must approve it before it is signed onto the shared ledger.';
 
 module.exports = function indicatorRoutes({ auth, ledger, identity }) {
   const router = express.Router();
@@ -153,32 +141,40 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     });
   });
 
-  router.post('/', async (req, res) => {
+  router.post('/', auth.requireRole(), async (req, res) => {
     const check = validateSubmission(req.body);
     if (!check.ok) return res.status(400).json({ success: false, message: check.error });
     const data = check.value;
+    const user = req.currentUser;
 
-    if (data.tlp === 'RED') {
-      const indicator = await savePrivate(data, req, identity);
+    if (!canReview(user)) {
+      const sub = await enqueue(data, user);
+      return res.status(202).json({ success: true, scope: 'review', message: REVIEW_MESSAGE, key: sub.key, submissionId: sub._id });
+    }
+
+    const result = await publish(data, author(req), { ledger, identity });
+    const sub = await recordAutoApproved(data, user, result);
+    if (result.scope === 'private') {
       return res.status(201).json({
         success: true,
         scope: 'private',
         message: 'TLP:RED indicator stored privately on this node. It will not be shared.',
-        indicator,
+        key: result.key,
+        indicator: result.indicator,
+        submissionId: sub._id,
       });
     }
-
-    const tx = ledger.submit({ type: 'INDICATOR_SUBMIT', payload: data, author: author(req) });
     return res.status(202).json({
       success: true,
       scope: 'ledger',
       message: 'Signed and queued. It will be sealed into the next block and broadcast to all peers.',
-      key: indicatorKey(data.type, data.value),
-      txId: tx.id,
+      key: result.key,
+      txId: result.txId,
+      submissionId: sub._id,
     });
   });
 
-  router.post('/bulk', async (req, res) => {
+  router.post('/bulk', auth.requireRole(), async (req, res) => {
     const defaults = req.body?.defaults || {};
     const items = Array.isArray(req.body?.items)
       ? req.body.items
@@ -205,15 +201,24 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
         continue;
       }
       seen.add(key);
-      if (check.value.tlp === 'RED') {
-        await savePrivate(check.value, req, identity);
-        accepted.push({ value: check.value.value, type: check.value.type, key, scope: 'private' });
+      const entry = { value: check.value.value, type: check.value.type, key };
+      if (!canReview(req.currentUser)) {
+        const sub = await enqueue(check.value, req.currentUser, { notify: false });
+        accepted.push({ ...entry, scope: 'review', submissionId: sub._id });
       } else {
-        const tx = ledger.submit({ type: 'INDICATOR_SUBMIT', payload: check.value, author: author(req) });
-        accepted.push({ value: check.value.value, type: check.value.type, key, scope: 'ledger', txId: tx.id });
+        const result = await publish(check.value, author(req), { ledger, identity });
+        await recordAutoApproved(check.value, req.currentUser, result);
+        accepted.push({ ...entry, scope: result.scope, ...(result.txId ? { txId: result.txId } : {}) });
       }
     }
-    res.status(accepted.length ? 202 : 400).json({ success: accepted.length > 0, accepted, rejected });
+    const reviewed = accepted.some((a) => a.scope === 'review');
+    if (reviewed) await notifyQueue(`${req.currentUser.name} submitted ${accepted.length} indicators for review`);
+    res.status(accepted.length ? 202 : 400).json({
+      success: accepted.length > 0,
+      accepted,
+      rejected,
+      ...(reviewed ? { message: REVIEW_MESSAGE } : {}),
+    });
   });
 
   router.get('/:key', async (req, res) => {

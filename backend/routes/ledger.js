@@ -2,6 +2,8 @@ const express = require('express');
 const Block = require('../models/block');
 const { verifyTx, hashBlock, merkleRoot, stripBlock } = require('../lib/chain');
 const { verify } = require('../lib/crypto');
+const Indicator = require('../models/indicator');
+const { buildReceipt } = require('../lib/proof');
 
 function inspectBlock(block) {
   const hashValid = hashBlock(block) === block.hash;
@@ -14,7 +16,28 @@ function txView(tx) {
   return { ...tx, origin: { nodeId: tx.origin.nodeId, nodeName: tx.origin.nodeName }, signatureValid: verifyTx(tx).valid };
 }
 
-module.exports = function ledgerRoutes({ auth, ledger }) {
+// Integrity receipt: everything needed to verify a transaction offline.
+async function receiptFor(txId, { identity, network, anchor }) {
+  const doc = await Block.findOne({ 'transactions.id': txId }).lean();
+  if (!doc) return null;
+  const block = stripBlock(doc);
+  const later = (await Block.find({ index: { $gt: block.index } }, { transactions: 0 }).sort({ index: 1 }).lean()).map(stripBlock);
+  let anchorProof = null;
+  try {
+    anchorProof = (await anchor?.proofFor?.(block.index)) ?? null;
+  } catch {
+    anchorProof = null;
+  }
+  return buildReceipt({
+    txId,
+    block,
+    laterBlocks: later,
+    issuedBy: { nodeId: identity.nodeId, name: identity.name, url: network?.self },
+    anchor: anchorProof,
+  });
+}
+
+module.exports = function ledgerRoutes({ auth, ledger, identity, network, anchor }) {
   const router = express.Router();
   router.use(auth.requireAuth);
 
@@ -78,6 +101,31 @@ module.exports = function ledgerRoutes({ auth, ledger }) {
 
   router.get('/pending', (req, res) => {
     res.json({ success: true, data: ledger.pending().map(txView) });
+  });
+
+  router.get('/receipt/:txId', async (req, res) => {
+    const receipt = await receiptFor(req.params.txId, { identity, network, anchor });
+    if (!receipt) {
+      const pending = ledger.pending().some((t) => t.id === req.params.txId);
+      return res.status(404).json({
+        success: false,
+        message: pending ? 'This transaction is still pending. A receipt is available once it is sealed into a block.' : 'Transaction not found on the ledger.',
+      });
+    }
+    if (req.query.download === '1') {
+      res.set('Content-Disposition', `attachment; filename="threatledger-receipt-${req.params.txId.slice(0, 12)}.json"`);
+      return res.type('application/json').send(JSON.stringify(receipt, null, 2));
+    }
+    return res.json({ success: true, data: receipt });
+  });
+
+  router.get('/receipts', async (req, res) => {
+    const key = typeof req.query.key === 'string' ? req.query.key : '';
+    const ind = await Indicator.findOne({ key, scope: 'ledger' }, { _id: 0, reporters: 1, votes: 1, revoked: 1 }).lean();
+    if (!ind) return res.status(404).json({ success: false, message: 'Indicator not found on the ledger.' });
+    const txIds = [...ind.reporters.map((r) => r.txId), ...ind.votes.map((v) => v.txId), ...(ind.revoked?.txId ? [ind.revoked.txId] : [])];
+    const receipts = (await Promise.all(txIds.map((id) => receiptFor(id, { identity, network, anchor })))).filter(Boolean);
+    return res.json({ success: true, data: receipts });
   });
 
   router.get('/verify', async (req, res) => {

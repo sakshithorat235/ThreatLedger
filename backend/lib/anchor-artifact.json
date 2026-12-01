@@ -1,0 +1,137 @@
+{
+  "contractName": "ThreatLedgerAnchor",
+  "compiler": "solc 0.8.28+commit.7893614a.Emscripten.clang",
+  "abi": [
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "blockHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "AlreadyAnchored",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "ZeroHash",
+      "type": "error"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "submitter",
+          "type": "address"
+        },
+        {
+          "indexed": true,
+          "internalType": "uint64",
+          "name": "height",
+          "type": "uint64"
+        },
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "blockHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "Anchored",
+      "type": "event"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "blockHash",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "height",
+          "type": "uint64"
+        }
+      ],
+      "name": "anchor",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "anchorCount",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "blockHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "getAnchor",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "exists",
+          "type": "bool"
+        },
+        {
+          "internalType": "uint64",
+          "name": "height",
+          "type": "uint64"
+        },
+        {
+          "internalType": "uint64",
+          "name": "timestamp",
+          "type": "uint64"
+        },
+        {
+          "internalType": "address",
+          "name": "submitter",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "submitter",
+          "type": "address"
+        }
+      ],
+      "name": "latestOf",
+      "outputs": [
+        {
+          "internalType": "bytes32",
+          "name": "blockHash",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "height",
+          "type": "uint64"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    }
+  ],
+  "bytecode": "0x6080604052348015600f57600080fd5b5061040f8061001f6000396000f3fe608060405234801561001057600080fd5b506004361061004c5760003560e01c806334f96c8c146100515780637feb51d91461006d578063db2c4aca1461010c578063e148821514610121575b600080fd5b61005a60025481565b6040519081526020015b60405180910390f35b6100d061007b36600461032c565b600090815260208181526040918290208251606081018452815467ffffffffffffffff808216808452600160401b909204169382018490526001909201546001600160a01b0316930183905281151593909290565b6040516100649493929190931515845267ffffffffffffffff9283166020850152911660408301526001600160a01b0316606082015260800190565b61011f61011a366004610345565b61018a565b005b61016c61012f366004610382565b6001600160a01b03166000908152600160208181526040928390208351808501909452805480855292015467ffffffffffffffff16920182905291565b6040805192835267ffffffffffffffff909116602083015201610064565b816101a85760405163f1ae58d560e01b815260040160405180910390fd5b600082815260208190526040902054600160401b900467ffffffffffffffff16156101ed576040516330d2381360e01b81526004810183905260240160405180910390fd5b6040805160608101825267ffffffffffffffff80841680835242821660208085019182523385870181815260008a81528084528881209751885495518816600160401b026fffffffffffffffffffffffffffffffff199096169088161794909417875551600196870180546001600160a01b03929092166001600160a01b03199092169190911790558252849052939093209091015416116102d75760408051808201825283815267ffffffffffffffff838116602080840191825233600090815260019182905294909420925183555191909201805467ffffffffffffffff1916919092161790555b6001600260008282546102ea91906103b2565b9091555050604051829067ffffffffffffffff83169033907f0cd48d2f0de2b26babeaa563bc19f67e7b14bb998edeaabe4592e8b4472dda6b90600090a45050565b60006020828403121561033e57600080fd5b5035919050565b6000806040838503121561035857600080fd5b82359150602083013567ffffffffffffffff8116811461037757600080fd5b809150509250929050565b60006020828403121561039457600080fd5b81356001600160a01b03811681146103ab57600080fd5b9392505050565b808201808211156103d357634e487b7160e01b600052601160045260246000fd5b9291505056fea2646970667358221220f4a8963cbf0a408bfde4dc6c9c5b4b488f7c47fe1af69fdd4d5237590c198dac64736f6c634300081c0033"
+}

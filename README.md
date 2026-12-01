@@ -6,6 +6,18 @@ Security teams at different organisations see the same attackers, but sharing wh
 
 No node is special. Any node can go offline and catch up when it returns, and any member can independently re-verify the entire history.
 
+### Project goals → where they are met
+
+| Goal | How ThreatLedger meets it |
+|---|---|
+| Secure registration and login | bcrypt-hashed passwords, rate-limited auth, per-node accounts (`/api/auth`) |
+| Authorised users submit threat records | Roles **analyst → reviewer → admin**. Analysts' submissions wait in a **review queue**, and only approved records are signed onto the ledger |
+| Persistent storage in MongoDB | Blocks, the derived indicator view, users, review submissions and anchors each live in a collection |
+| Dashboard with records and summaries | Live overview, indicator explorer, review queue, IOC lookup, block explorer, network view |
+| JWT-protected private API | Every private route requires a Bearer token, and role checks read the user's *current* role from the database |
+| Verifiable, tamper-evident blockchain record | Ed25519-signed transactions in hash-chained, Merkle-rooted blocks replicated across nodes, **integrity receipts verifiable in the browser**, and optional **anchoring to Ethereum** |
+| Repeatable setup, tests, docs, demo | `npm run dev` / Docker Compose, 58 backend + 22 frontend tests in CI, [`docs/`](docs/) with a presentation script and a tamper demo |
+
 ---
 
 ## Features
@@ -17,6 +29,11 @@ No node is special. Any node can go offline and catch up when it returns, and an
 - **Gossip + peer exchange.** New blocks are pushed to all peers. Heartbeats share peer lists, so nodes discover each other without a central registry.
 - **Deterministic fork choice.** The longest valid chain wins, and ties go to the lowest tip hash. Transactions from an abandoned branch are **re-queued**, never lost.
 - **Offline catch-up / self-healing.** A node that falls behind downloads the chain from a peer and fully re-verifies it, then rebuilds its indicator view from it. On startup a node validates its own stored chain and truncates anything invalid.
+
+**Governance & integrity**
+- **Review workflow.** Analysts submit to a **review queue**. Reviewers/admins can adjust severity, TLP or confidence, then **approve & sign** (published to the ledger, with the approver recorded in the signed transaction) or **reject with a note**. Reviewer and admin submissions are auto-approved but still logged for the audit trail. Admins manage roles on the **Users** page, and you can't demote yourself or the last admin.
+- **Integrity receipts.** Any recorded transaction can be exported as a `threatledger-receipt/v1` file with the signed transaction, its **Merkle inclusion proof**, the block header and signature, and every header up to the tip. The **Verify proof** page re-checks all of it **in your browser with WebCrypto**, so you don't have to trust any node. A "simulate tampering" button shows each check failing.
+- **Public anchoring (Ethereum).** Nodes periodically write block hashes to the `ThreatLedgerAnchor` smart contract. Even if every consortium node colluded to rewrite history, the publicly anchored hashes would expose it. Each node continuously checks that anchored hashes still match its chain. A local Anvil chain is used by default, and any EVM network works with a private key.
 
 **Threat intelligence**
 - **TLP 2.0** (CLEAR / GREEN / AMBER / RED). **TLP:RED indicators stay on the local node** and are never written to the ledger.
@@ -30,7 +47,8 @@ No node is special. Any node can go offline and catch up when it returns, and an
 - **Live dashboard** over Server-Sent Events: new blocks, chain switches and peer status changes appear instantly.
 - **Block explorer** showing per-block hash, Merkle and signature checks, plus a **"Verify entire chain"** button that recomputes every hash and signature.
 - Per-indicator **on-chain provenance**: which block and transaction, and whether the signature is valid.
-- Network view with peers, sync state, latency and an organisation reputation table.
+- Network view with peers, sync state, latency, an organisation reputation table and the public anchoring status.
+- **Light / dark / system theme**, a grouped sidebar with a live pending-review badge, and responsive layouts down to phone width.
 
 ---
 
@@ -58,12 +76,19 @@ No node is special. Any node can go offline and catch up when it returns, and an
                                                               │
          peers: verify hash/Merkle/signatures ─► append ─► update indicator view
                 (or, if behind/forked: fetch full chain ─► validate ─► adopt)
+
+  analyst submit ─► review queue ─► reviewer approves ─► sign tx ─► (as above)
+
+  every ~20s: block hash ─► ThreatLedgerAnchor.anchor() on Ethereum (Anvil locally)
+                              └─► nodes cross-check anchored hashes against their chain
 ```
 
 Each node stores:
 - **`blocks`**: the chain itself, transactions stored exactly as signed.
 - **`indicators`**: a materialised "world state" derived by replaying the chain (plus private TLP:RED records). Ledger-scoped indicators can always be rebuilt from the blocks.
-- **`users`**: analyst accounts, which are local to that node. The first account on a node becomes its admin.
+- **`users`**: accounts, which are local to that node. The first account on a node becomes its admin, and later ones are analysts until promoted.
+- **`submissions`**: the review queue and audit trail of every submission (pending, approved or rejected, by whom, when).
+- **`anchors`**: a mirror of this network's anchors on the public chain.
 
 ---
 
@@ -72,9 +97,9 @@ Each node stores:
 Requires **Node.js 22+** and **Docker** (MongoDB runs in a container on host port **27027**).
 
 ```bash
-npm run setup     # install root, backend and frontend dependencies
-npm run dev       # start MongoDB, 3 nodes (5001–5003) and the UI (5173)
-npm run seed      # in a second terminal: demo orgs, indicators and votes
+npm run setup     # install root, backend, frontend and contract dependencies
+npm run dev       # MongoDB + local Ethereum chain (deploys the anchor contract) + 3 nodes (5001–5003) + UI (5173)
+npm run seed      # in a second terminal: demo orgs, indicators, votes and a pending review queue
 ```
 
 Open **http://localhost:5173**, pick a node and sign in. The password for every demo account is `threatledger`:
@@ -84,6 +109,9 @@ Open **http://localhost:5173**, pick a node and sign in. The password for every 
 | http://localhost:5001 | Northwind Bank SOC | `priya@northwind.test` |
 | http://localhost:5002 | Contoso CERT | `marcus@contoso-cert.test` |
 | http://localhost:5003 | Fabrikam Health ISAC | `elena@fabrikam-isac.test` |
+| http://localhost:5001 | Northwind Bank SOC | `sam@northwind.test` (an **analyst**: submissions need review) |
+
+The first three are admins. Sign in as Priya to work through Sam's pending submissions in the **Review queue**.
 
 The seed data uses reserved documentation ranges (RFC 5737 IPs, `.example` domains) and synthetic hashes. Apart from the public CVE IDs, none of it is a real IOC.
 
@@ -93,7 +121,9 @@ The seed data uses reserved documentation ranges (RFC 5737 IPs, `.example` domai
 docker compose up --build
 ```
 
-This starts MongoDB, the three nodes (on 5001–5003, talking to each other as `node1`/`node2`/`node3`) and the UI served by nginx on **http://localhost:5173**. Then seed it with `npm run seed`.
+This starts MongoDB, a local Anvil chain with the anchor contract, the three nodes (on 5001–5003, talking to each other as `node1`/`node2`/`node3`) and the UI served by nginx on **http://localhost:5173**. Then seed it with `npm run seed`.
+
+> The chain uses the `ghcr.io/foundry-rs/foundry` image. If `docker pull` reports `denied`, a stale ghcr.io login is cached: run `docker logout ghcr.io` (or pull once with `DOCKER_CONFIG=$(mktemp -d)`).
 
 ### Running nodes individually
 
@@ -117,6 +147,12 @@ npm --prefix frontend run dev        # UI on :5173
 
 You can also open **Ledger → Verify entire chain** on any node to recompute every hash, Merkle root and signature from scratch.
 
+**Tamper demo.** `npm run demo:tamper` plays an attacker with direct database access. It edits a stored indicator's severity in MongoDB, and you watch the node's verification fail at that exact block while peers still hold the original. Then it restores the record.
+
+**Receipt demo.** Open an indicator, then **Verify** in its provenance timeline. All checks pass in the browser. Press **Simulate tampering** to watch the content check fail.
+
+The step-by-step presentation script is in [`docs/DEMO.md`](docs/DEMO.md).
+
 ---
 
 ## Configuration
@@ -135,6 +171,20 @@ Node settings come from environment variables (see `backend/.env.example`):
 | `BLOCK_INTERVAL_MS` | `3000` | How often pending transactions are sealed into a block |
 | `HEARTBEAT_INTERVAL_MS` | `8000` | Peer polling, discovery and sync interval |
 | `CORS_ORIGIN` | `*` | Allowed browser origins (comma-separated) |
+
+**Public anchoring** (optional; disabled unless `ANCHOR_RPC_URL` is set, which `npm run dev` does for you):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANCHOR_RPC_URL` | *(none: disabled)* | JSON-RPC URL of the EVM chain, e.g. `http://127.0.0.1:8545` |
+| `ANCHOR_CONTRACT` | `0x5FbDB2315678afecb367f032d93F642f64180aa3` | Anchor contract (the first deployment on a fresh local chain) |
+| `ANCHOR_PRIVATE_KEY` | *(none)* | Required on real networks. On local chain 31337 a dev account is used |
+| `ANCHOR_DEV_ACCOUNT` | derived from `PORT` (5001→1 …) | Which local dev account the node uses |
+| `ANCHOR_INTERVAL_MS` | `20000` | How often to anchor |
+| `ANCHOR_DEPTH` | `1` | Anchor this many blocks behind the tip (fork safety) |
+| `ANCHOR_START_BLOCK` | `0` | First chain block to scan for `Anchored` events |
+| `ANCHOR_EXPLORER_URL` | *(none)* | Block explorer base URL for transaction links |
+| `ANCHOR_TRUSTED_SUBMITTERS` | *(none)* | Extra accounts whose anchors may raise integrity alarms (peers' accounts are learned automatically) |
 
 Frontend: `VITE_NODES` (see `frontend/.env.example`) sets the node URLs offered on the sign-in screen. You can also add any node URL there at runtime.
 
@@ -173,7 +223,7 @@ Rules enforced by the state reducer:
 
 ## API
 
-All `/api/indicators`, `/api/ledger`, `/api/network` and `/api/stats` routes need a `Authorization: Bearer <token>` header from login.
+All private routes (`/api/indicators`, `/api/reviews`, `/api/users`, `/api/ledger`, `/api/anchors`, `/api/network`, `/api/stats`) need an `Authorization: Bearer <token>` header from login.
 
 | Method | Path | Description |
 |---|---|---|
@@ -183,8 +233,8 @@ All `/api/indicators`, `/api/ledger`, `/api/network` and `/api/stats` routes nee
 | POST | `/api/auth/login` | `{email, password}` returns a token |
 | GET | `/api/auth/me` | The current user |
 | GET | `/api/indicators` | List with filters `q, severity, status, type, threatType, tlp, scope, origin, includeRevoked, sort (recent\|score\|oldest), page, limit`. Also returns pending transactions |
-| POST | `/api/indicators` | Share one indicator `{value, type?, threatType, severity, tlp, confidence, tags, description}`. TLP:RED is stored privately |
-| POST | `/api/indicators/bulk` | `{items: [...]}` or `{text, defaults}`, up to 500 |
+| POST | `/api/indicators` | Share one indicator `{value, type?, threatType, severity, tlp, confidence, tags, description}`. Analysts' submissions go to the review queue (`scope: "review"`). TLP:RED is stored privately |
+| POST | `/api/indicators/bulk` | `{items: [...]}` or `{text, defaults}`, up to 500, with the same review rules |
 | POST | `/api/indicators/lookup` | `{values: [...]}` or `{text}`: checks observables against the ledger |
 | GET | `/api/indicators/export` | `?format=stix` (STIX 2.1 bundle) or `?format=csv`, same filters as the list |
 | GET | `/api/indicators/:key` | Details, on-chain provenance with signature checks, and vote/revoke permissions |
@@ -195,10 +245,23 @@ All `/api/indicators`, `/api/ledger`, `/api/network` and `/api/stats` routes nee
 | GET | `/api/ledger/tx/:id` | A transaction, its block and confirmation count (or pending) |
 | GET | `/api/ledger/pending` | This node's mempool |
 | GET | `/api/ledger/verify` | Re-verify the entire chain |
+| GET | `/api/ledger/receipt/:txId` | Integrity receipt (`?download=1` returns it as a file) |
+| GET | `/api/ledger/receipts?key=` | Receipts for every transaction of an indicator |
+| GET | `/api/reviews` | `?status=pending\|approved\|rejected&mine=true`. Analysts only see their own |
+| GET | `/api/reviews/count` | `{pending}` |
+| POST | `/api/reviews/:id/approve` | `{note?, overrides?}`: reviewer/admin. Re-validates, signs and publishes |
+| POST | `/api/reviews/:id/reject` | `{note}` (required): reviewer/admin |
+| GET | `/api/users` | Users with submission counts (admin) |
+| PATCH | `/api/users/:id` | `{role}` (admin; not your own role, not the last admin) |
+| GET | `/api/anchors` | Anchoring status, recent anchors and integrity result |
+| GET | `/api/anchors/block/:index` | The anchor covering a block |
+| GET | `/api/anchors/verify/:blockHash` | Read the contract live and compare it with this chain |
+| POST | `/api/anchors/now` | Anchor immediately (admin) |
+| GET | `/api/anchors/account` | Public: this node's anchoring account (used by peers) |
 | GET | `/api/network` | This node, peers, last sync and organisation reputation |
 | POST | `/api/network/peers` | `{url}` connects to a new peer (admin only) |
 | GET | `/api/stats` | Dashboard aggregates, a 14-day timeline and recent activity |
-| GET | `/api/events?token=…` | Server-Sent Events: `hello`, `block`, `chain`, `peer`, `mempool` |
+| GET | `/api/events?token=…` | Server-Sent Events: `hello`, `block`, `chain`, `peer`, `mempool`, `review` |
 
 **Peer-to-peer** endpoints need no user login. Every block and transaction is verified by signature instead:
 
@@ -215,29 +278,37 @@ All `/api/indicators`, `/api/ledger`, `/api/network` and `/api/stats` routes nee
 
 ```
 ThreatLedger/
-├── docker-compose.yml        # MongoDB + 3 nodes + web UI
-├── package.json              # setup / dev / seed / test scripts
+├── docker-compose.yml        # MongoDB + Anvil chain + contract deploy + 3 nodes + web UI
+├── package.json              # setup / dev / chain / seed / demo:tamper / test scripts
+├── .github/workflows/ci.yml  # backend tests (with MongoDB), frontend lint/typecheck/tests/build
+├── docs/                     # ARCHITECTURE.md, DEMO.md (presentation script), TESTING.md (evidence)
+├── contracts/                # ThreatLedgerAnchor.sol + solc-js compile script
 ├── backend/                  # a ThreatLedger node (Express + MongoDB)
 │   ├── server.js             # app wiring, SSE, startup/shutdown
 │   ├── config.js             # environment configuration
 │   ├── lib/
 │   │   ├── crypto.js         # SHA-256, canonical JSON, Ed25519
 │   │   ├── chain.js          # tx/blocks, Merkle, validation, fork choice (pure)
+│   │   ├── proof.js          # Merkle inclusion proofs and receipts
+│   │   ├── anchoring.js      # anchor policy and integrity checks (pure)
+│   │   ├── anchor-artifact.json  # compiled contract ABI + bytecode
 │   │   └── indicators.js     # IOC detection, validation, state reducer, STIX/CSV
 │   ├── services/
 │   │   ├── identity.js       # node key pair
 │   │   ├── ledger.js         # chain storage, mempool, sealing, chain replacement
 │   │   ├── network.js        # handshake, heartbeat, peer exchange, gossip, sync
+│   │   ├── publish.js        # review queue and publishing rules
+│   │   ├── anchor.js         # Ethereum anchoring service
 │   │   └── events.js         # in-process event bus
-│   ├── routes/               # auth, indicators, ledger, network/stats, p2p
-│   ├── models/               # User, Block, Indicator
-│   ├── scripts/seed.js       # multi-node demo data via the real API
-│   └── test/chain.test.js    # unit tests
+│   ├── routes/               # auth, indicators, reviews, users, ledger, anchors, network/stats, p2p
+│   ├── models/               # User, Block, Indicator, Submission, Anchor
+│   ├── scripts/              # seed.js, tamper-demo.js, deploy-anchor.js
+│   └── test/                 # unit + integration tests (helpers/harness.js runs real nodes)
 └── frontend/                 # React + TypeScript + Vite UI
     └── src/
-        ├── api.ts, hooks.ts, lib.ts, types.ts
-        ├── components/       # UI primitives, charts
-        └── pages/            # Auth, Dashboard, Indicators, Submit, Lookup, Ledger, Network
+        ├── api.ts, hooks.ts, lib.ts, types.ts, verify.ts (in-browser receipt verification)
+        ├── components/       # UI primitives, charts, anchoring widgets
+        └── pages/            # Auth, Dashboard, Indicators, Submit, Reviews, Lookup, Verify, Ledger, Network, Users
 ```
 
 ---
@@ -245,7 +316,15 @@ ThreatLedger/
 ## Testing
 
 ```bash
-npm test
+npm test                          # backend: 58 tests (needs MongoDB from `npm run db`)
+npm --prefix frontend test        # frontend: 22 unit tests (vitest)
+npm run demo:tamper               # narrated tamper-detection demo against a running node
 ```
 
-The unit tests (`node --test`) cover canonical hashing, signature tamper detection, chain validation, rejection of cross-node sealing and replayed transactions, fork choice, Merkle roots, IOC detection/refanging, the trust-score and voting reducer, and STIX export.
+The backend suites cover:
+- **Unit:** canonical hashing, signature tamper detection, chain validation, cross-node sealing and replay rejection, fork choice, Merkle roots and inclusion proofs, IOC detection, the trust-score reducer, STIX export, and the anchoring policy.
+- **API integration** against real nodes: auth and JWT protection on every private route, validation, provenance, voting and revoke rules, TLP:RED staying off-chain, export, the review workflow and role rules, and tamper detection.
+- **Multi-node:** block propagation, fork convergence, offline catch-up, and rejection of forged peer blocks.
+- **Contract:** deploy and anchor against a local chain, which is skipped when no chain is running.
+
+GitHub Actions runs everything on each push (`.github/workflows/ci.yml`). Captured results are in [`docs/TESTING.md`](docs/TESTING.md).

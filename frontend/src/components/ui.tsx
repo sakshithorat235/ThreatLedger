@@ -33,6 +33,11 @@ const PATHS: Record<string, string> = {
   arrowRight: 'M5 12h14M13 6l6 6-6 6',
   chevronLeft: 'M15 6l-6 6 6 6',
   chevronRight: 'M9 6l6 6-6 6',
+  sun: 'M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
+  moon: 'M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z',
+  monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+  users: 'M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM22 21v-2a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.5-6.9A2 2 0 0016.8 4H7.2a2 2 0 00-1.7 1.1z',
 };
 
 export function Icon({ name, size = 18, className }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {
@@ -51,6 +56,15 @@ export function Icon({ name, size = 18, className }: { name: keyof typeof PATHS 
     >
       <path d={PATHS[name] || ''} />
     </svg>
+  );
+}
+
+export function ThemeToggle({ theme, onCycle }: { theme: 'system' | 'light' | 'dark'; onCycle: () => void }) {
+  const label = theme === 'system' ? 'Theme: follows system' : theme === 'light' ? 'Theme: light' : 'Theme: dark';
+  return (
+    <button type="button" className="icon-btn" onClick={onCycle} title={`${label} (click to change)`} aria-label={label}>
+      <Icon name={theme === 'system' ? 'monitor' : theme === 'light' ? 'sun' : 'moon'} />
+    </button>
   );
 }
 

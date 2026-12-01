@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { api } from '../api';
-import { navigate, useToast } from '../hooks';
-import type { Severity, Tlp } from '../types';
+import { activeSession, api } from '../api';
+import { navigate, useApi, useToast } from '../hooks';
+import type { Severity, Tlp, User } from '../types';
 import { Card, Icon, PageHeader, TlpBadge } from '../components/ui';
 import { IOC_LABELS, THREAT_TYPES, TLP_INFO, detectType, refang } from '../lib';
 
@@ -86,14 +86,34 @@ function MetaFields({ meta, setMeta }: { meta: Meta; setMeta: (m: Meta) => void 
 
 const DEFAULT_META: Meta = { threatType: 'malware', severity: 'Medium', tlp: 'GREEN', confidence: 70, tags: '' };
 
+// Analysts' submissions go through the review queue. The role is read from
+// the server so a role change applies without signing in again.
+function useNeedsReview() {
+  const { data } = useApi<{ user: User }>('/auth/me', { live: false });
+  return (data?.user.role ?? activeSession()?.user.role) === 'analyst';
+}
+
 export default function Submit() {
   const [tab, setTab] = useState<'single' | 'bulk'>('single');
+  const needsReview = useNeedsReview();
   return (
     <>
       <PageHeader
         title="Share threat intelligence"
         subtitle="Indicators are signed with your organisation's node key, sealed into a block and replicated to every peer."
       />
+      {needsReview && (
+        <div className="note note-info">
+          <Icon name="inbox" size={16} />
+          <span>
+            As an analyst, your submissions are checked by a reviewer before they are signed onto the shared ledger. Track them under{' '}
+            <button type="button" className="link" onClick={() => navigate('reviews')}>
+              My submissions
+            </button>
+            .
+          </span>
+        </div>
+      )}
       <div className="tabs tabs-page" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'single'} className={`tab ${tab === 'single' ? 'active' : ''}`} onClick={() => setTab('single')}>
           Single indicator
@@ -102,12 +122,12 @@ export default function Submit() {
           Bulk import
         </button>
       </div>
-      {tab === 'single' ? <SingleForm /> : <BulkForm />}
+      {tab === 'single' ? <SingleForm needsReview={needsReview} /> : <BulkForm needsReview={needsReview} />}
     </>
   );
 }
 
-function SingleForm() {
+function SingleForm({ needsReview }: { needsReview: boolean }) {
   const [value, setValue] = useState('');
   const [description, setDescription] = useState('');
   const [meta, setMeta] = useState<Meta>(DEFAULT_META);
@@ -131,7 +151,10 @@ function SingleForm() {
         ...meta,
       });
       setResult({ ...res, key: res.key || res.indicator?.key });
-      toast(res.scope === 'private' ? 'Stored privately on this node' : 'Indicator signed and queued for the next block', 'success');
+      toast(
+        res.scope === 'review' ? 'Sent for review' : res.scope === 'private' ? 'Stored privately on this node' : 'Indicator signed and queued for the next block',
+        'success',
+      );
       setValue('');
       setDescription('');
     } catch (err) {
@@ -199,7 +222,7 @@ function SingleForm() {
           {error && <div className="note note-error">{error}</div>}
           <div className="btn-row">
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              <Icon name={meta.tlp === 'RED' ? 'lock' : 'key'} size={16} /> {busy ? 'Signing…' : meta.tlp === 'RED' ? 'Store privately' : 'Sign & share'}
+              <Icon name={meta.tlp === 'RED' ? 'lock' : 'key'} size={16} /> {busy ? (needsReview ? 'Submitting…' : 'Signing…') : needsReview ? 'Submit for review' : meta.tlp === 'RED' ? 'Store privately' : 'Sign & share'}
             </button>
           </div>
         </form>
@@ -207,17 +230,23 @@ function SingleForm() {
 
       <div className="stack">
         {result && (
-          <Card title={result.scope === 'private' ? 'Stored privately' : 'Queued for the ledger'}>
+          <Card title={result.scope === 'review' ? 'Sent for review' : result.scope === 'private' ? 'Stored privately' : 'Queued for the ledger'}>
             <p className="small">{result.message}</p>
             {result.txId && (
               <p className="small muted">
                 Transaction <span className="mono">{result.txId.slice(0, 16)}…</span>
               </p>
             )}
-            {result.key && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('indicators', result.key!)}>
-                Open indicator <Icon name="arrowRight" size={14} />
+            {result.scope === 'review' ? (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('reviews')}>
+                View my submissions <Icon name="arrowRight" size={14} />
               </button>
+            ) : (
+              result.key && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('indicators', result.key!)}>
+                  Open indicator <Icon name="arrowRight" size={14} />
+                </button>
+              )
             )}
           </Card>
         )}
@@ -242,7 +271,7 @@ function SingleForm() {
   );
 }
 
-function BulkForm() {
+function BulkForm({ needsReview }: { needsReview: boolean }) {
   const [text, setText] = useState('');
   const [meta, setMeta] = useState<Meta>(DEFAULT_META);
   const [busy, setBusy] = useState(false);
@@ -268,7 +297,7 @@ function BulkForm() {
     try {
       const res = await api.post<NonNullable<typeof result>>('/indicators/bulk', { text, defaults: meta });
       setResult(res);
-      toast(`${res.accepted.length} indicators signed and queued`, 'success');
+      toast(needsReview ? `${res.accepted.length} indicators sent for review` : `${res.accepted.length} indicators signed and queued`, 'success');
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -330,7 +359,7 @@ function BulkForm() {
                 <li key={`a${i}`}>
                   <Icon name="check" size={14} className="text-good" /> <span className="mono">{a.value}</span>{' '}
                   <span className="small muted">
-                    {IOC_LABELS[a.type]} {a.scope === 'private' ? '· private' : ''}
+                    {IOC_LABELS[a.type]} {a.scope === 'private' ? '· private' : a.scope === 'review' ? '· pending review' : ''}
                   </span>
                 </li>
               ))}

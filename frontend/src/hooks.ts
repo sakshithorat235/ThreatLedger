@@ -38,7 +38,7 @@ export const LiveContext = createContext<LiveState>({ version: 0, connected: fal
 export const useLive = () => useContext(LiveContext);
 
 export interface LiveEvent {
-  type: 'block' | 'chain' | 'peer' | 'mempool';
+  type: 'block' | 'chain' | 'peer' | 'mempool' | 'review';
   data: Record<string, unknown>;
 }
 
@@ -63,7 +63,7 @@ export function useLiveConnection(enabled: boolean, onEvent: (e: LiveEvent) => v
       const data = JSON.parse((e as MessageEvent).data);
       setState((s) => ({ ...s, connected: true, height: data.height }));
     });
-    for (const type of ['block', 'chain', 'peer', 'mempool'] as const) {
+    for (const type of ['block', 'chain', 'peer', 'mempool', 'review'] as const) {
       es.addEventListener(type, (e) => {
         const data = JSON.parse((e as MessageEvent).data);
         bump(type === 'block' ? data.index : type === 'chain' ? data.height : undefined);
@@ -141,4 +141,43 @@ export function useTicker(ms = 15000) {
     const id = setInterval(() => setTick((t) => t + 1), ms);
     return () => clearInterval(id);
   }, [ms]);
+}
+
+// ---------------------------------------------------------------------------
+// Theme: follows the OS by default; the viewer can pin light or dark.
+// ---------------------------------------------------------------------------
+
+export type ThemeChoice = 'system' | 'light' | 'dark';
+const THEME_KEY = 'threatledger.theme';
+
+function readTheme(): ThemeChoice {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === 'light' || v === 'dark' ? v : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+function applyTheme(choice: ThemeChoice) {
+  const root = document.documentElement;
+  if (choice === 'system') delete root.dataset.theme;
+  else root.dataset.theme = choice;
+}
+
+applyTheme(readTheme());
+
+export function useTheme() {
+  const [theme, setTheme] = useState<ThemeChoice>(readTheme);
+  useEffect(() => {
+    applyTheme(theme);
+    try {
+      if (theme === 'system') localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      /* storage unavailable — choice lasts for this page only */
+    }
+  }, [theme]);
+  const cycle = useCallback(() => setTheme((t) => (t === 'system' ? 'light' : t === 'light' ? 'dark' : 'system')), []);
+  return { theme, cycle };
 }

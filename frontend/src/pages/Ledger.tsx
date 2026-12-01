@@ -4,6 +4,8 @@ import { navigate, useApi, useTicker } from '../hooks';
 import type { BlockDetail, BlockSummary, Tx } from '../types';
 import { Card, Check, Drawer, Empty, ErrorNote, Hash, Icon, PageHeader, Pager, Spinner } from '../components/ui';
 import { dateTime, fmt, timeAgo } from '../lib';
+import { AnchoredChip, BlockAnchorSection } from '../components/Anchoring';
+import { anchoredHeight, useAnchorOverview } from '../components/anchoring-data';
 
 const TX_LABEL: Record<string, string> = {
   INDICATOR_SUBMIT: 'Submit',
@@ -24,6 +26,8 @@ export default function Ledger({ param }: { param?: string }) {
   const [page, setPage] = useState(1);
   const { data, error, loading } = useApi<{ data: BlockSummary[]; total: number; page: number; pages: number }>(`/ledger/blocks?page=${page}&limit=15`);
   const pending = useApi<{ data: Tx[] }>('/ledger/pending');
+  const anchors = useAnchorOverview(1);
+  const anchoredTo = anchoredHeight(anchors.data?.data);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [verifying, setVerifying] = useState(false);
   const open = param !== undefined && /^\d+$/.test(param) ? Number(param) : null;
@@ -73,7 +77,7 @@ export default function Ledger({ param }: { param?: string }) {
         <Card title="Mempool" subtitle="Signed by this node, waiting to be sealed into the next block">
           <ul className="tx-list">
             {pending.data.data.map((tx) => (
-              <TxRow key={tx.id} tx={tx} />
+              <TxRow key={tx.id} tx={tx} pending />
             ))}
           </ul>
         </Card>
@@ -112,6 +116,7 @@ export default function Ledger({ param }: { param?: string }) {
                       {b.index === 0 ? 'Network origin' : `${b.txCount} tx · ${timeAgo(b.timestamp)}`}
                     </span>
                     <span className="tx-types">
+                      {anchoredTo !== null && b.index > 0 && b.index <= anchoredTo && <AnchoredChip />}
                       {Object.entries(
                         b.txTypes.reduce<Record<string, number>>((acc, t) => ({ ...acc, [t]: (acc[t] || 0) + 1 }), {}),
                       ).map(([t, n]) => (
@@ -138,7 +143,7 @@ export default function Ledger({ param }: { param?: string }) {
   );
 }
 
-function TxRow({ tx }: { tx: Tx }) {
+function TxRow({ tx, pending = false }: { tx: Tx; pending?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const p = tx.payload as Record<string, string>;
   const summary =
@@ -178,6 +183,15 @@ function TxRow({ tx }: { tx: Tx }) {
             </dd>
           </dl>
           <pre className="json">{JSON.stringify(tx.payload, null, 2)}</pre>
+          {pending ? (
+            <p className="small muted">Inclusion proofs become available once this transaction is sealed into a block.</p>
+          ) : (
+            <div className="btn-row">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('verify', tx.id)} title="Verify this transaction independently in your browser">
+                <Icon name="shield" size={13} /> Verify inclusion proof
+              </button>
+            </div>
+          )}
         </div>
       )}
     </li>
@@ -240,6 +254,8 @@ function BlockPanel({ index }: { index: number }) {
           </>
         )}
       </dl>
+
+      <BlockAnchorSection index={b.index} />
 
       <section className="panel-section">
         <h3>

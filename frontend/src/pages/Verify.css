@@ -1,0 +1,198 @@
+/* Verify proof page */
+
+.vf-input {
+  font-size: 12px;
+  min-height: 160px;
+}
+
+.vf-banner {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  margin-bottom: 16px;
+  transition:
+    border-color 0.25s,
+    background 0.25s;
+}
+.vf-banner p {
+  color: var(--text-2);
+  margin-top: 2px;
+  font-size: 13px;
+}
+.vf-banner strong {
+  font-size: 15px;
+}
+.vf-banner-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface-3);
+}
+.vf-banner.vf-in.vf-verified {
+  border-color: color-mix(in srgb, var(--good) 55%, transparent);
+  background: color-mix(in srgb, var(--good) 9%, var(--surface));
+}
+.vf-banner.vf-in.vf-verified .vf-banner-icon {
+  background: var(--good);
+  color: #fff;
+  animation: vf-pop 0.35s ease-out;
+}
+.vf-banner.vf-in.vf-failed {
+  border-color: color-mix(in srgb, var(--critical) 55%, transparent);
+  background: color-mix(in srgb, var(--critical) 9%, var(--surface));
+}
+.vf-banner.vf-in.vf-failed .vf-banner-icon {
+  background: var(--critical);
+  color: #fff;
+  animation: vf-pop 0.35s ease-out;
+}
+.vf-banner.vf-in.vf-partial {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+}
+.vf-banner.vf-in.vf-partial .vf-banner-icon {
+  background: var(--warning);
+  color: #1a1a19;
+}
+.vf-score {
+  margin-left: auto;
+  display: grid;
+  justify-items: end;
+  font: 600 22px/1.1 var(--mono);
+  white-space: nowrap;
+}
+
+.vf-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.vf-step {
+  display: flex;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.vf-step:last-child {
+  border-bottom: 0;
+}
+.vf-step.vf-waiting {
+  opacity: 0.45;
+}
+.vf-step.vf-shown {
+  animation: vf-fade 0.25s ease-out;
+}
+.vf-step-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+.vf-pass .vf-step-icon {
+  background: color-mix(in srgb, var(--good) 18%, transparent);
+  color: var(--good-text);
+}
+.vf-fail .vf-step-icon {
+  background: color-mix(in srgb, var(--critical) 18%, transparent);
+  color: var(--bad-text);
+}
+.vf-warn .vf-step-icon {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning-fg, var(--warning));
+}
+.vf-step-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.vf-step-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.vf-detail {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.vf-fail .vf-detail {
+  color: var(--bad-text);
+}
+.vf-tag {
+  font: 600 10px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+.vf-tag-pass {
+  color: var(--good-text);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+}
+.vf-tag-fail {
+  color: var(--bad-text);
+  background: color-mix(in srgb, var(--critical) 14%, transparent);
+}
+.vf-tag-warn {
+  color: var(--warning-fg, var(--warning));
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+
+.vf-ioc {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.vf-value {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.vf-tamper {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@keyframes vf-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes vf-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  70% {
+    transform: scale(1.12);
+  }
+}
+
+@media (max-width: 560px) {
+  .vf-banner {
+    flex-wrap: wrap;
+  }
+  .vf-score {
+    margin-left: 0;
+    justify-items: start;
+  }
+}

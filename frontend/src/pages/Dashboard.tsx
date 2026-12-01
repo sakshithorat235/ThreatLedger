@@ -62,8 +62,20 @@ export default function Dashboard({ nodeName }: { nodeName: string }) {
         <Card title="Severity" subtitle="Active shared indicators">
           <BarList items={s.bySeverity} colorFor={(k) => SEVERITY_COLORS[k]} onSelect={(k) => navigate('indicators', `severity=${k}`)} />
           <div className="divider" />
-          <h3 className="mini-title">Indicator types</h3>
-          <BarList items={s.byType} labelFor={(k) => IOC_LABELS[k] || k} onSelect={(k) => navigate('indicators', `type=${k}`)} />
+          <dl className="mini-facts">
+            <div>
+              <dt>Organisations</dt>
+              <dd>{t.organisations}</dd>
+            </div>
+            <div>
+              <dt>Transactions (14d)</dt>
+              <dd>{fmt(t.transactions14d)}</dd>
+            </div>
+            <div>
+              <dt>Private</dt>
+              <dd>{t.private}</dd>
+            </div>
+          </dl>
         </Card>
       </div>
 
@@ -133,7 +145,10 @@ export default function Dashboard({ nodeName }: { nodeName: string }) {
         </Card>
       </div>
 
-      <div className="grid-2">
+      <div className="grid-3">
+        <Card title="Indicator types">
+          <BarList items={s.byType} labelFor={(k) => IOC_LABELS[k] || k} onSelect={(k) => navigate('indicators', `type=${k}`)} />
+        </Card>
         <Card title="Threat categories">
           <BarList items={s.byThreatType} labelFor={threatLabel} onSelect={(k) => navigate('indicators', `threatType=${k}`)} />
         </Card>
@@ -146,6 +161,7 @@ export default function Dashboard({ nodeName }: { nodeName: string }) {
             </button>
           }
         >
+          <div className="org-list-wrap">
           <ul className="org-list">
             {s.organisations.map((o) => (
               <li key={o.nodeId}>
@@ -162,6 +178,7 @@ export default function Dashboard({ nodeName }: { nodeName: string }) {
               </li>
             ))}
           </ul>
+          </div>
         </Card>
       </div>
       <p className="small muted footnote">

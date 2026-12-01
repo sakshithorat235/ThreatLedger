@@ -57,6 +57,15 @@ const ORGS = [
   },
 ];
 
+// A second, non-admin analyst on the first node. Analysts' submissions wait
+// in the review queue, so these give the queue demo content.
+const REVIEW_ANALYST = { name: 'Sam Ortiz', email: 'sam@northwind.test' };
+const PENDING = [
+  { value: 'hxxps://northwind-mfa-reset[.]example/session', threatType: 'phishing', severity: 'High', confidence: 70, tags: 'mfa-fatigue,credential-harvesting', description: 'MFA reset lure seen in three employee inboxes this morning.' },
+  { value: '198.51.100.23', threatType: 'c2', severity: 'Critical', confidence: 80, tags: 'cobalt-strike', description: 'Outbound beacons from a finance laptop; matches the team server already on the ledger.' },
+  { value: '203.0.113.150', threatType: 'scanner', severity: 'Low', confidence: 40, tags: 'recon', description: 'Possible scanner, low confidence. Needs a second look before sharing.' },
+];
+
 // [voterOrgIndex, value, verdict, comment]
 const VOTES = [
   [1, 'hxxps://secure-login-northwind[.]example/verify', 'confirm', 'Seen in our sinkhole data as well.'],
@@ -137,8 +146,20 @@ async function main() {
   console.log(
     `✔ network seeded: ${stats.data.totals.indicators} shared indicators, ${stats.data.totals.blocks} blocks, ${stats.data.totals.organisations} organisations`,
   );
+  // Analyst submissions for the review queue (skipped if already seeded).
+  const samToken = await signIn(NODES[0], REVIEW_ANALYST);
+  const queued = await api(NODES[0], '/reviews/count', { token: samToken });
+  if (queued.pending) {
+    console.log(`✔ review queue already has ${queued.pending} pending submissions from ${REVIEW_ANALYST.name}`);
+  } else {
+    const res = await api(NODES[0], '/indicators/bulk', { method: 'POST', token: samToken, body: { items: PENDING } });
+    const waiting = (res.accepted || []).filter((a) => a.scope === 'review').length;
+    console.log(`✔ ${REVIEW_ANALYST.name} (analyst) sent ${waiting} indicators to the review queue on ${NODES[0]}`);
+  }
+
   console.log('\nSign in on any node with password "threatledger":');
-  ORGS.forEach((o, i) => console.log(`  ${NODES[i]}  ${o.analyst.email}`));
+  ORGS.forEach((o, i) => console.log(`  ${NODES[i]}  ${o.analyst.email}  (admin)`));
+  console.log(`  ${NODES[0]}  ${REVIEW_ANALYST.email}  (analyst: submissions need review)`);
 }
 
 main().catch((err) => {

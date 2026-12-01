@@ -12,9 +12,10 @@ const events = require('./services/events');
 const { loadIdentity } = require('./services/identity');
 const { Ledger } = require('./services/ledger');
 const { Network } = require('./services/network');
+const { createAnchorService } = require('./services/anchor');
 const { createAuth } = require('./middleware/auth');
 
-function createApp({ ledger, network, identity, auth, startedAt }) {
+function createApp({ ledger, network, identity, auth, anchor, startedAt }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',') }));
@@ -29,11 +30,14 @@ function createApp({ ledger, network, identity, auth, startedAt }) {
     });
   });
 
-  const deps = { ledger, network, identity, auth, startedAt };
+  const deps = { ledger, network, identity, auth, anchor, startedAt };
   app.use('/api/auth', require('./routes/auth')(deps));
   app.use('/api/indicators', require('./routes/indicators')(deps));
   app.use('/api/ledger', require('./routes/ledger')(deps));
   app.use('/api/p2p', require('./routes/p2p')(deps));
+  app.use('/api/reviews', require('./routes/reviews')(deps));
+  app.use('/api/users', require('./routes/users')(deps));
+  app.use('/api/anchors', require('./routes/anchors')(deps));
   app.use('/api', require('./routes/network')(deps));
 
   // Live updates for the dashboard (Server-Sent Events).
@@ -41,7 +45,7 @@ function createApp({ ledger, network, identity, auth, startedAt }) {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.flushHeaders();
     const send = (event) => (data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    const handlers = Object.fromEntries(['block', 'chain', 'peer', 'mempool'].map((e) => [e, send(e)]));
+    const handlers = Object.fromEntries(['block', 'chain', 'peer', 'mempool', 'review'].map((e) => [e, send(e)]));
     for (const [e, h] of Object.entries(handlers)) events.on(e, h);
     send('hello')({ height: ledger.height, node: identity.name });
     const ping = setInterval(() => res.write(': ping\n\n'), 20000);
@@ -81,17 +85,20 @@ async function main() {
   const network = new Network({ config, identity, ledger });
   ledger.attachNetwork(network);
 
-  const app = createApp({ ledger, network, identity, auth, startedAt });
+  const anchor = createAnchorService({ config, ledger, identity });
+  const app = createApp({ ledger, network, identity, auth, anchor, startedAt });
   const server = app.listen(config.port, () => {
     console.log(`[node] ${identity.name} (${identity.nodeId}) listening on ${config.nodeUrl}`);
   });
 
   ledger.start();
   network.start().catch((err) => console.error('[network] start failed:', err.message));
+  anchor.start().catch((err) => console.error('[anchor] start failed:', err.message));
 
   const shutdown = async () => {
     ledger.stop();
     network.stop();
+    anchor.stop();
     await ledger.seal().catch(() => {});
     server.close();
     await mongoose.disconnect();

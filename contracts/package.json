@@ -1,0 +1,12 @@
+{
+  "name": "threatledger-contracts",
+  "private": true,
+  "description": "Ethereum anchoring contract for ThreatLedger",
+  "scripts": {
+    "compile": "node compile.js",
+    "deploy": "npm --prefix ../backend run anchor:deploy"
+  },
+  "devDependencies": {
+    "solc": "0.8.28"
+  }
+}

@@ -4,6 +4,7 @@ import { useApi, useTicker, useToast } from '../hooks';
 import type { NetworkInfo, User } from '../types';
 import { Card, ErrorNote, Hash, Icon, PageHeader, ScoreBar, Spinner } from '../components/ui';
 import { duration, fmt, timeAgo } from '../lib';
+import { AnchoringCard } from '../components/Anchoring';
 
 export default function Network({ user }: { user: User }) {
   const { data, error, loading, reload } = useApi<{ data: NetworkInfo }>('/network');
@@ -173,6 +174,8 @@ export default function Network({ user }: { user: User }) {
           </table>
         </div>
       </Card>
+
+      <AnchoringCard isAdmin={user.role === 'admin'} />
 
       <Card title="How consensus works">
         <div className="explain-grid">
