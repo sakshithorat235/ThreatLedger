@@ -14,6 +14,7 @@ interface Meta {
   tlp: Tlp;
   confidence: number;
   tags: string;
+  validDays: string;
 }
 
 function MetaFields({ meta, setMeta }: { meta: Meta; setMeta: (m: Meta) => void }) {
@@ -80,11 +81,25 @@ function MetaFields({ meta, setMeta }: { meta: Meta; setMeta: (m: Meta) => void 
           <input value={meta.tags} onChange={(e) => setMeta({ ...meta, tags: e.target.value })} placeholder="comma separated, e.g. emotet, banking" />
         </label>
       </div>
+
+      <label className="field">
+        <span>Valid for (days)</span>
+        <input
+          type="number"
+          min={1}
+          max={730}
+          step={1}
+          value={meta.validDays}
+          onChange={(e) => setMeta({ ...meta, validDays: e.target.value })}
+          placeholder="Default by type: IP 30 · domain/URL 90 · email 180 · hash/CVE 365"
+        />
+        <span className="small muted">The trust score fades as the indicator ages and it expires after this. A new report or confirmation renews it.</span>
+      </label>
     </>
   );
 }
 
-const DEFAULT_META: Meta = { threatType: 'malware', severity: 'Medium', tlp: 'GREEN', confidence: 70, tags: '' };
+const DEFAULT_META: Meta = { threatType: 'malware', severity: 'Medium', tlp: 'GREEN', confidence: 70, tags: '', validDays: '' };
 
 // Analysts' submissions go through the review queue. The role is read from
 // the server so a role change applies without signing in again.

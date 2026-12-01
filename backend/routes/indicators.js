@@ -12,6 +12,9 @@ const {
   indicatorKey,
   toStixBundle,
   toCsv,
+  withFreshness,
+  expiredQuery,
+  notExpiredQuery,
 } = require('../lib/indicators');
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -37,23 +40,38 @@ function summary(ind) {
     confirmations: ind.confirmations,
     disputes: ind.disputes,
     lastSeen: ind.lastSeen,
+    expiresAt: ind.expiresAt,
+    freshness: ind.freshness,
   };
 }
 
-function buildFilter(q) {
+// "expired" is not stored (it depends on the current time), so it is
+// translated into a query on expiresAt. Expired indicators are hidden by
+// default, like revoked ones, unless asked for.
+function buildFilter(q, now = Date.now()) {
   const filter = {};
+  const and = [];
   if (q.scope === 'ledger' || q.scope === 'private') filter.scope = q.scope;
   if (SEVERITIES.includes(q.severity)) filter.severity = q.severity;
   if (TLP_LEVELS.includes(q.tlp)) filter.tlp = q.tlp;
   if (typeof q.type === 'string' && q.type) filter.type = q.type;
   if (typeof q.threatType === 'string' && q.threatType) filter.threatType = q.threatType;
   if (typeof q.origin === 'string' && q.origin) filter['origin.nodeId'] = q.origin;
-  if (typeof q.status === 'string' && q.status) filter.status = q.status;
-  else if (q.includeRevoked !== 'true') filter.status = { $ne: 'revoked' };
+  if (q.status === 'expired') {
+    filter.status = { $ne: 'revoked' };
+    and.push(expiredQuery(now));
+  } else if (typeof q.status === 'string' && q.status) {
+    filter.status = q.status;
+    if (q.status !== 'revoked') and.push(notExpiredQuery(now));
+  } else {
+    if (q.includeRevoked !== 'true') filter.status = { $ne: 'revoked' };
+    if (q.includeExpired !== 'true') and.push(notExpiredQuery(now));
+  }
   if (typeof q.q === 'string' && q.q.trim()) {
     const rx = new RegExp(escapeRegex(q.q.trim().slice(0, 200)), 'i');
-    filter.$or = [{ value: rx }, { description: rx }, { tags: rx }, { 'origin.nodeName': rx }];
+    and.push({ $or: [{ value: rx }, { description: rx }, { tags: rx }, { 'origin.nodeName': rx }] });
   }
+  if (and.length) filter.$and = and;
   return filter;
 }
 
@@ -94,12 +112,23 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
       value: tx.payload.value,
       timestamp: tx.timestamp,
     }));
-    res.json({ success: true, data, total, page, pages: Math.max(Math.ceil(total / limit), 1), pending });
+    const now = Date.now();
+    res.json({
+      success: true,
+      data: data.map((ind) => withFreshness(ind, now)),
+      total,
+      page,
+      pages: Math.max(Math.ceil(total / limit), 1),
+      pending,
+    });
   });
 
   router.get('/export', async (req, res) => {
     const filter = buildFilter({ ...req.query, scope: req.query.includePrivate === 'true' ? undefined : 'ledger' });
-    const data = await Indicator.find(filter, PROJECTION).sort({ lastSeen: -1 }).limit(10000).lean();
+    const now = Date.now();
+    const data = (await Indicator.find(filter, PROJECTION).sort({ lastSeen: -1 }).limit(10000).lean()).map((ind) =>
+      withFreshness(ind, now),
+    );
     const stamp = new Date().toISOString().slice(0, 10);
     if (req.query.format === 'csv') {
       res.set('Content-Type', 'text/csv; charset=utf-8');
@@ -125,7 +154,8 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
       return { input, type, value, key: indicatorKey(type, value) };
     });
     const keys = parsed.filter((p) => p.key).map((p) => p.key);
-    const found = await Indicator.find({ key: { $in: keys } }, PROJECTION).lean();
+    const now = Date.now();
+    const found = (await Indicator.find({ key: { $in: keys } }, PROJECTION).lean()).map((ind) => withFreshness(ind, now));
     const byKey = new Map();
     for (const ind of found) {
       // Prefer the shared ledger record over a private one.
@@ -135,7 +165,8 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
     res.json({
       success: true,
       checked: results.length,
-      matched: results.filter((r) => r.match && r.match.status !== 'revoked').length,
+      matched: results.filter((r) => r.match && r.match.status !== 'revoked' && r.match.status !== 'expired').length,
+      expired: results.filter((r) => r.match && r.match.status === 'expired').length,
       invalid: results.filter((r) => !r.type).length,
       results,
     });
@@ -222,7 +253,7 @@ module.exports = function indicatorRoutes({ auth, ledger, identity }) {
   });
 
   router.get('/:key', async (req, res) => {
-    const docs = await Indicator.find({ key: req.params.key }, PROJECTION).lean();
+    const docs = (await Indicator.find({ key: req.params.key }, PROJECTION).lean()).map((d) => withFreshness(d));
     const ind = docs.find((d) => d.scope === req.query.scope) || docs.find((d) => d.scope === 'ledger') || docs[0];
     if (!ind) return res.status(404).json({ success: false, message: 'Indicator not found.' });
 

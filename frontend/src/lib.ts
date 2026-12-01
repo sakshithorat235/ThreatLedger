@@ -13,6 +13,16 @@ export function timeAgo(ts: number | null | undefined) {
   return `${Math.round(h / 24)}d ago`;
 }
 
+// "in 12d", "in 5h", or "3d ago" once the time has passed.
+export function timeUntil(ts: number | null | undefined) {
+  if (!ts) return '—';
+  const ms = ts - Date.now();
+  if (ms <= 0) return timeAgo(ts);
+  const h = Math.round(ms / 3_600_000);
+  if (h < 48) return `in ${Math.max(h, 1)}h`;
+  return `in ${Math.round(h / 24)}d`;
+}
+
 export function dateTime(ts: number | null | undefined) {
   if (!ts) return '—';
   return new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });

@@ -106,6 +106,7 @@ const STATUS_META: Record<Status, { icon: string; label: string }> = {
   active: { icon: 'shield', label: 'Active' },
   disputed: { icon: 'alert', label: 'Disputed' },
   revoked: { icon: 'ban', label: 'Revoked' },
+  expired: { icon: 'clock', label: 'Expired' },
 };
 
 export function StatusBadge({ status }: { status: Status }) {

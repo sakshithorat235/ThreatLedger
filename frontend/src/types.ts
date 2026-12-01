@@ -1,6 +1,6 @@
 export type Severity = 'Critical' | 'High' | 'Medium' | 'Low';
 export type Tlp = 'CLEAR' | 'GREEN' | 'AMBER' | 'RED';
-export type Status = 'active' | 'verified' | 'disputed' | 'revoked';
+export type Status = 'active' | 'verified' | 'disputed' | 'revoked' | 'expired';
 export type Verdict = 'confirm' | 'dispute';
 
 export interface User {
@@ -24,6 +24,7 @@ export interface Reporter extends NodeRef {
   confidence: number;
   threatType: string;
   description: string;
+  validDays?: number | null;
 }
 
 export interface Vote extends NodeRef {
@@ -58,6 +59,13 @@ export interface Indicator {
   lastSeen: number;
   blockIndex: number | null;
   txId: string;
+  // Expiry: score fades as the indicator ages; added by the API when read.
+  baseScore?: number;
+  freshness?: number;
+  ttlDays?: number;
+  lastActivity?: number;
+  expiresAt?: number;
+  expired?: boolean;
 }
 
 export interface PendingTx {
@@ -110,11 +118,14 @@ export interface IndicatorSummary {
   confirmations: number;
   disputes: number;
   lastSeen: number;
+  expiresAt?: number;
+  freshness?: number;
 }
 
 export interface LookupResult {
   checked: number;
   matched: number;
+  expired?: number;
   invalid: number;
   results: { input: string; type: string | null; value: string | null; key: string | null; match: IndicatorSummary | null }[];
 }
@@ -160,6 +171,7 @@ export interface Stats {
     verified: number;
     disputed: number;
     revoked: number;
+    expired?: number;
     private: number;
     critical: number;
     blocks: number;

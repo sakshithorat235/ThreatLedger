@@ -37,7 +37,8 @@ No node is special. Any node can go offline and catch up when it returns, and an
 
 **Threat intelligence**
 - **TLP 2.0** (CLEAR / GREEN / AMBER / RED). **TLP:RED indicators stay on the local node** and are never written to the ledger.
-- **Confirm / dispute voting** feeds the trust score, the status (active, verified, disputed, revoked) and organisation reputation.
+- **Confirm / dispute voting** feeds the trust score, the status (active, verified, disputed, revoked, expired) and organisation reputation.
+- **Indicator expiry and score decay.** Every indicator has a lifetime (default by type, or set by the analyst). Its trust score fades as it ages and it reads **expired** once the lifetime passes. A new report or confirmation renews it. Exports carry the expiry date (STIX `valid_until`).
 - **IOC auto-detection and refanging.** Supports IPv4, IPv6, domain, URL, email, MD5, SHA-1, SHA-256 and CVE. `hxxps://evil[.]example` just works.
 - **Bulk import** of up to 500 indicators at once, with shared defaults.
 - **Log lookup.** Paste raw firewall/proxy/DNS logs, and observables are extracted and checked against the ledger. Matching happens locally.
@@ -210,11 +211,36 @@ corroborations = (reporters − 1) + confirmations
 | `disputed` | disputes > 0 **and** disputes > corroborations |
 | `verified` | corroborations ≥ 2 (at least three organisations stand behind it) |
 | `active` | otherwise |
+| `expired` | not revoked, and the lifetime has passed (see below) |
 
 Rules enforced by the state reducer:
 - A second organisation reporting the same indicator counts as **corroboration**. The severity becomes the highest reported, the TLP the most restrictive, and tags are merged.
 - An organisation that reported an indicator **cannot also vote** on it. Each organisation has one vote per indicator, and a newer vote replaces the older one.
 - Only the organisation that **first** reported an indicator can **revoke** it.
+
+### Expiry and decay
+
+Infrastructure is recycled, so an IP reported months ago may now be harmless. Each indicator has a lifetime:
+
+| Type | Default lifetime |
+|---|---|
+| IPv4 / IPv6 | 30 days |
+| Domain / URL | 90 days |
+| Email | 180 days |
+| MD5 / SHA-1 / SHA-256 / CVE | 365 days |
+
+An analyst can override it on submission with **Valid for (days)** (1–730, field `validDays`). When several organisations report the same indicator, the longest lifetime applies.
+
+```
+lastActivity = latest of: any report, any confirm vote   (disputes do not count)
+expiresAt    = lastActivity + lifetime
+freshness    = 1 − 0.5 × min(age / lifetime, 1)          (100% → 50% at expiry)
+shown score  = round(score × freshness)
+```
+
+- `expiresAt` is calculated by the reducer from **transaction timestamps only**, so every node replaying the chain gets the same value.
+- Freshness and the `expired` status depend on the current time, so they are applied when an indicator is **read** (list, detail, lookup, export, dashboard) and are never stored. Stored state stays identical across nodes.
+- Expired indicators are hidden from lists and exports by default (like revoked ones). Use the **Expired** status filter, or `includeExpired=true` on the API, to see them. Lookup reports them separately from live matches.
 
 **Organisation reputation** (Network page):
 `clamp(50 + min(submissions, 25) + 3 × confirmationsReceived + 2 × corroborations − 6 × disputesReceived − 4 × revoked, 0, 100)`
@@ -232,7 +258,7 @@ All private routes (`/api/indicators`, `/api/reviews`, `/api/users`, `/api/ledge
 | POST | `/api/auth/register` | `{name, email, password}` creates an account on this node and returns a token |
 | POST | `/api/auth/login` | `{email, password}` returns a token |
 | GET | `/api/auth/me` | The current user |
-| GET | `/api/indicators` | List with filters `q, severity, status, type, threatType, tlp, scope, origin, includeRevoked, sort (recent\|score\|oldest), page, limit`. Also returns pending transactions |
+| GET | `/api/indicators` | List with filters `q, severity, status, type, threatType, tlp, scope, origin, includeRevoked, includeExpired, sort (recent\|score\|oldest), page, limit`. Also returns pending transactions |
 | POST | `/api/indicators` | Share one indicator `{value, type?, threatType, severity, tlp, confidence, tags, description}`. Analysts' submissions go to the review queue (`scope: "review"`). TLP:RED is stored privately |
 | POST | `/api/indicators/bulk` | `{items: [...]}` or `{text, defaults}`, up to 500, with the same review rules |
 | POST | `/api/indicators/lookup` | `{values: [...]}` or `{text}`: checks observables against the ledger |

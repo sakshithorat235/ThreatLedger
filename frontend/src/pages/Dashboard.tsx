@@ -46,7 +46,7 @@ export default function Dashboard({ nodeName }: { nodeName: string }) {
         <Stat label="Shared indicators" value={fmt(t.indicators)} hint={t.private ? `+${t.private} private (TLP:RED)` : 'on the ledger'} />
         <Stat label="Verified" value={fmt(t.verified)} hint="corroborated by 3+ orgs" tone="good" />
         <Stat label="Critical severity" value={fmt(t.critical)} hint="active indicators" tone="critical" />
-        <Stat label="Disputed" value={fmt(t.disputed)} hint={`${t.revoked} revoked`} tone="warn" />
+        <Stat label="Disputed" value={fmt(t.disputed)} hint={`${t.revoked} revoked${t.expired ? ` · ${t.expired} expired` : ''}`} tone="warn" />
         <Stat label="Ledger height" value={`#${fmt(t.blocks)}`} hint={t.pending ? `${t.pending} pending tx` : 'all sealed'} />
         <Stat
           label="Peers online"

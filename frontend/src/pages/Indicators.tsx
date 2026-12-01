@@ -18,7 +18,7 @@ import {
   TlpBadge,
   TypeChip,
 } from '../components/ui';
-import { IOC_LABELS, THREAT_TYPES, copy, dateTime, middleTruncate, threatLabel, timeAgo } from '../lib';
+import { IOC_LABELS, THREAT_TYPES, copy, dateTime, middleTruncate, threatLabel, timeAgo, timeUntil } from '../lib';
 
 interface Filters {
   q: string;
@@ -124,6 +124,7 @@ export default function Indicators({ param }: { param?: string }) {
           <option value="active">Active</option>
           <option value="disputed">Disputed</option>
           <option value="revoked">Revoked</option>
+          <option value="expired">Expired</option>
         </select>
         <select value={filters.type} onChange={set('type')} aria-label="Indicator type">
           <option value="">All types</option>
@@ -224,7 +225,14 @@ export default function Indicators({ param }: { param?: string }) {
                       <ScoreBar score={i.score} />
                     </td>
                     <td>
-                      <StatusBadge status={i.status} />
+                      <div className="cell-stack">
+                        <StatusBadge status={i.status} />
+                        {i.expiresAt && i.status !== 'revoked' && (
+                          <span className="small muted nowrap" title={dateTime(i.expiresAt)}>
+                            {i.status === 'expired' ? 'expired' : 'expires'} {timeUntil(i.expiresAt)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div className="cell-stack">
@@ -324,6 +332,12 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
           <Icon name="lock" size={16} /> TLP:RED. This indicator is stored only on this node and was never broadcast to the network.
         </div>
       )}
+      {ind.status === 'expired' && (
+        <div className="note note-info">
+          <Icon name="clock" size={16} /> Expired {timeAgo(ind.expiresAt)} after {ind.ttlDays} days without a new report or confirmation.
+          {ind.scope === 'ledger' && ' Confirming it or reporting it again renews it.'}
+        </div>
+      )}
       {ind.revoked && (
         <div className="note note-warn">
           <Icon name="ban" size={16} /> Revoked by {ind.revoked.nodeName} ({ind.revoked.author}) {timeAgo(ind.revoked.timestamp)}
@@ -353,6 +367,18 @@ function IndicatorPanel({ indicatorKey }: { indicatorKey: string }) {
             <dt>Confidence</dt>
             <dd>{ind.confidence}%</dd>
           </div>
+          {ind.expiresAt && (
+            <div>
+              <dt>Freshness</dt>
+              <dd title={ind.baseScore !== undefined ? `Score before ageing: ${ind.baseScore}` : undefined}>{ind.freshness ?? 100}%</dd>
+            </div>
+          )}
+          {ind.expiresAt && (
+            <div>
+              <dt>{ind.status === 'expired' ? 'Expired' : 'Expires'}</dt>
+              <dd title={dateTime(ind.expiresAt)}>{timeUntil(ind.expiresAt)}</dd>
+            </div>
+          )}
         </dl>
       </div>
 

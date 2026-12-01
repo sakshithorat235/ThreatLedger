@@ -630,6 +630,11 @@ input[type='checkbox'] {
   color: var(--text-3);
   border-color: var(--border-strong);
 }
+.status-expired {
+  color: var(--text-3);
+  border-color: var(--border-strong);
+  border-style: dashed;
+}
 
 /* TLP 2.0 colours on black, as specified by FIRST */
 .tlp {

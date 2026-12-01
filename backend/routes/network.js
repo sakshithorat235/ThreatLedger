@@ -1,6 +1,7 @@
 const express = require('express');
 const Block = require('../models/block');
 const Indicator = require('../models/indicator');
+const { expiredQuery, notExpiredQuery } = require('../lib/indicators');
 
 // Reputation is earned: confirmations and corroborations from other
 // organisations raise it; disputes and revocations lower it.
@@ -125,9 +126,15 @@ module.exports = function networkRoutes({ auth, ledger, network, identity, start
     today.setUTCHours(0, 0, 0, 0);
     const since = today.getTime() - (days - 1) * DAY;
 
-    const active = { scope: 'ledger', status: { $ne: 'revoked' } };
-    const [statusCounts, bySeverity, byThreatType, byType, privateCount, recentBlocks, top, orgs] = await Promise.all([
-      Indicator.aggregate([{ $match: { scope: 'ledger' } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+    // "Active" here means not revoked and not expired.
+    const now = Date.now();
+    const active = { scope: 'ledger', status: { $ne: 'revoked' }, ...notExpiredQuery(now) };
+    const [statusCounts, expiredCount, bySeverity, byThreatType, byType, privateCount, recentBlocks, top, orgs] = await Promise.all([
+      Indicator.aggregate([
+        { $match: { scope: 'ledger', $or: [{ status: 'revoked' }, notExpiredQuery(now)] } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+      Indicator.countDocuments({ scope: 'ledger', status: { $ne: 'revoked' }, ...expiredQuery(now) }),
       Indicator.aggregate([{ $match: active }, { $group: { _id: '$severity', count: { $sum: 1 } } }]),
       Indicator.aggregate([{ $match: active }, { $group: { _id: '$threatType', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
       Indicator.aggregate([{ $match: active }, { $group: { _id: '$type', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
@@ -182,6 +189,7 @@ module.exports = function networkRoutes({ auth, ledger, network, identity, start
           verified: statuses.verified || 0,
           disputed: statuses.disputed || 0,
           revoked: statuses.revoked || 0,
+          expired: expiredCount,
           private: privateCount,
           critical: bySeverity.find((s) => s._id === 'Critical')?.count || 0,
           blocks: ledger.height,

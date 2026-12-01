@@ -88,6 +88,7 @@ export default function Lookup() {
             <div className={`stat ${result.matched ? 'stat-critical' : 'stat-good'}`}>
               <div className="stat-label">Known threats</div>
               <div className="stat-value">{result.matched}</div>
+              {!!result.expired && <div className="small muted">+{result.expired} expired</div>}
             </div>
             <div className="stat">
               <div className="stat-label">Ignored tokens</div>

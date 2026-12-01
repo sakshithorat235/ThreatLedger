@@ -13,6 +13,23 @@ const VERDICTS = ['confirm', 'dispute'];
 
 const SEVERITY_RANK = { Low: 1, Medium: 2, High: 3, Critical: 4 };
 
+// How long an indicator stays relevant without fresh activity. Infrastructure
+// (IPs) is recycled quickly; file hashes and CVEs stay meaningful for longer.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_TTL_DAYS = {
+  ipv4: 30,
+  ipv6: 30,
+  domain: 90,
+  url: 90,
+  email: 180,
+  md5: 365,
+  sha1: 365,
+  sha256: 365,
+  cve: 365,
+};
+const MAX_TTL_DAYS = 730;
+const defaultTtlDays = (type) => DEFAULT_TTL_DAYS[type] || 90;
+
 // Analysts share "defanged" IOCs (hxxp://evil[.]com) so they are not
 // clickable. Undo that before validating.
 function refang(raw) {
@@ -120,7 +137,19 @@ function validateSubmission(input) {
 
   const description = typeof input.description === 'string' ? input.description.trim().slice(0, 1000) : '';
 
-  return { ok: true, value: { type, value, threatType, severity, tlp, confidence, tags, description } };
+  // Optional analyst override of the default lifetime. Left out of the
+  // payload when not given, so the type default applies.
+  let validDays;
+  if (input.validDays !== undefined && input.validDays !== null && input.validDays !== '') {
+    validDays = Number(input.validDays);
+    if (!Number.isInteger(validDays) || validDays < 1 || validDays > MAX_TTL_DAYS) {
+      return invalid(`Valid for must be a whole number of days between 1 and ${MAX_TTL_DAYS}.`);
+    }
+  }
+
+  const value_ = { type, value, threatType, severity, tlp, confidence, tags, description };
+  if (validDays !== undefined) value_.validDays = validDays;
+  return { ok: true, value: value_ };
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +174,8 @@ function applyTransaction(existing, tx, blockIndex) {
       confidence: p.confidence,
       threatType: p.threatType,
       description: p.description || '',
+      // Peers do not re-run validateSubmission, so bound the value here too.
+      validDays: Number.isInteger(p.validDays) && p.validDays >= 1 && p.validDays <= MAX_TTL_DAYS ? p.validDays : null,
     };
 
     if (!existing) {
@@ -238,7 +269,55 @@ function derive(ind) {
   else if (disputes > 0 && disputes > corroborations) ind.status = 'disputed';
   else if (corroborations >= 2) ind.status = 'verified';
   else ind.status = 'active';
+
+  // Expiry. Only transaction timestamps are used, so every node replaying
+  // the chain computes the same expiresAt. A new report or a confirmation
+  // resets the clock; a dispute does not.
+  const activity = [
+    ...ind.reporters.map((r) => r.timestamp),
+    ...ind.votes.filter((v) => v.verdict === 'confirm').map((v) => v.timestamp),
+  ].filter(Number.isFinite);
+  ind.lastActivity = activity.length ? Math.max(...activity) : ind.lastSeen;
+  ind.ttlDays = Math.max(...ind.reporters.map((r) => (Number.isInteger(r.validDays) ? r.validDays : defaultTtlDays(ind.type))));
+  ind.expiresAt = ind.lastActivity + ind.ttlDays * DAY_MS;
   return ind;
+}
+
+// Time-dependent view of an indicator, applied when it is read rather than
+// stored, because "now" differs between nodes and the stored state must
+// stay identical everywhere. The trust score fades linearly to half its
+// value as the indicator approaches expiry; after that it reads "expired".
+function withFreshness(ind, now = Date.now()) {
+  if (!ind) return ind;
+  const ttlDays = ind.ttlDays || defaultTtlDays(ind.type);
+  const lastActivity = ind.lastActivity || ind.lastSeen || ind.firstSeen || now;
+  const expiresAt = ind.expiresAt || lastActivity + ttlDays * DAY_MS;
+  const life = Math.max(expiresAt - lastActivity, 1);
+  const elapsed = Math.min(Math.max(now - lastActivity, 0) / life, 1);
+  const factor = 1 - 0.5 * elapsed;
+  const baseScore = ind.baseScore ?? ind.score;
+  const expired = now >= expiresAt;
+  return {
+    ...ind,
+    baseScore,
+    score: Math.round(baseScore * factor),
+    freshness: Math.round(factor * 100),
+    ttlDays,
+    lastActivity,
+    expiresAt,
+    expired,
+    status: ind.status === 'revoked' ? 'revoked' : expired ? 'expired' : ind.status,
+  };
+}
+
+// MongoDB conditions for "has expired" / "has not expired" at a given time.
+// Documents written before expiry existed have no expiresAt and are treated
+// as current until the chain is replayed.
+function expiredQuery(now = Date.now()) {
+  return { expiresAt: { $lte: now } };
+}
+function notExpiredQuery(now = Date.now()) {
+  return { $or: [{ expiresAt: { $gt: now } }, { expiresAt: { $exists: false } }, { expiresAt: null }] };
 }
 
 function replayChain(blocks) {
@@ -328,6 +407,8 @@ function toStixBundle(indicators) {
       pattern: stixPattern(ind.type, ind.value),
       pattern_type: 'stix',
       valid_from: new Date(ind.firstSeen).toISOString(),
+      // STIX: the time after which the indicator should no longer be considered valid.
+      ...(ind.expiresAt ? { valid_until: new Date(ind.expiresAt).toISOString() } : {}),
       ...common,
     };
   });
@@ -340,7 +421,7 @@ function csvCell(v) {
 }
 
 function toCsv(indicators) {
-  const cols = ['type', 'value', 'threatType', 'severity', 'tlp', 'score', 'status', 'tags', 'origin', 'firstSeen', 'lastSeen'];
+  const cols = ['type', 'value', 'threatType', 'severity', 'tlp', 'score', 'status', 'tags', 'origin', 'firstSeen', 'lastSeen', 'expiresAt'];
   const rows = indicators.map((i) =>
     [
       i.type,
@@ -354,6 +435,7 @@ function toCsv(indicators) {
       i.origin?.nodeName,
       new Date(i.firstSeen).toISOString(),
       new Date(i.lastSeen).toISOString(),
+      i.expiresAt ? new Date(i.expiresAt).toISOString() : '',
     ]
       .map(csvCell)
       .join(','),
@@ -380,6 +462,12 @@ module.exports = {
   SEVERITIES,
   TLP_LEVELS,
   VERDICTS,
+  DEFAULT_TTL_DAYS,
+  MAX_TTL_DAYS,
+  defaultTtlDays,
+  withFreshness,
+  expiredQuery,
+  notExpiredQuery,
   refang,
   detectType,
   normalizeValue,

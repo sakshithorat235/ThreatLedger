@@ -25,6 +25,10 @@ const indicatorSchema = new mongoose.Schema(
     revoked: { type: mongoose.Schema.Types.Mixed, default: null },
     firstSeen: Number,
     lastSeen: Number,
+    // Expiry (derived from transaction timestamps, identical on every node).
+    lastActivity: Number,
+    ttlDays: Number,
+    expiresAt: Number,
     blockIndex: Number,
     txId: String,
   },
@@ -34,5 +38,6 @@ const indicatorSchema = new mongoose.Schema(
 indicatorSchema.index({ key: 1, scope: 1 }, { unique: true });
 indicatorSchema.index({ lastSeen: -1 });
 indicatorSchema.index({ value: 1 });
+indicatorSchema.index({ expiresAt: 1 });
 
 module.exports = mongoose.models.Indicator || mongoose.model('Indicator', indicatorSchema);
